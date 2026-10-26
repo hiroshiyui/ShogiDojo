@@ -272,4 +272,4 @@ Routine changes go directly to `main`. For larger work or when review is desired
 
 ## License
 
-Provided as-is for research and educational purposes.
+Shogi Dojo is free software, licensed under the [GNU General Public License v3.0 or later](LICENSE). This choice follows from `python-shogi`, a GPL-3.0 runtime dependency of the AlphaZero and Bonanza paradigms. Third-party training data (the Floodgate kifu archives behind the Bonanza networks) is attributed in [NOTICE.md](NOTICE.md).

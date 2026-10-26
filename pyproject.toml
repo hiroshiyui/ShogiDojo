@@ -3,6 +3,10 @@ name = "shogi-dojo"
 version = "0.1.0"
 description = "NNUE training for Shogi (Japanese Chess)"
 requires-python = ">=3.11"
+# GPL-3.0-or-later: python-shogi (a runtime dependency of the AlphaZero and
+# Bonanza paradigms) is GPL-3.0-only, so the combined work must be GPL-compatible.
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE", "NOTICE.md"]
 dependencies = [
     "torch>=2.0",
     "numpy",
