@@ -12,6 +12,8 @@ Coverage goals:
     finite and checkpoints the grad-scaler state.
   - Validation: evaluate() metrics and side-effect freedom,
     bonanza_best.pt tracking, best_val_loss restored on resume.
+  - eval_weight: target mixing, missing evaluations, validation against
+    real results, and a clear error for data without evaluations.
   - log_every_steps progress logging.
   - PackedDataset.split / shard_ids subsets.
   - train_bonanza.py --val-fraction and configs/bonanza/v2.yaml.
@@ -27,9 +29,10 @@ import pytest
 import torch
 import yaml
 
+from shogi_dojo.bonanza.annotations import MISSING
 from shogi_dojo.bonanza.dataset import StreamingSupervisedDataset
 from shogi_dojo.bonanza.packed import PackedDataset, preprocess_csa_files
-from shogi_dojo.bonanza.trainer import BonanzaTrainer, make_lr_lambda
+from shogi_dojo.bonanza.trainer import BonanzaTrainer, blend_value_target, make_lr_lambda
 from tests.bonanza.test_packed import _REPO_ROOT, _write_games
 
 
@@ -290,6 +293,76 @@ class TestValidation:
         resumed = BonanzaTrainer(_cfg(tmp_path, epochs=2))
         resumed.resume_from(str(tmp_path / "bonanza_epoch_0001.pt"))
         assert resumed.best_val_loss == pytest.approx(trainer.best_val_loss)
+
+
+class _WithEval:
+    """A packed dataset whose batches all carry the given evaluation."""
+
+    collate_fn = staticmethod(PackedDataset.collate_fn)
+
+    def __init__(self, ds, evaluation):
+        self.ds, self.evaluation = ds, evaluation
+
+    def __len__(self):
+        return len(self.ds)
+
+    def __getitems__(self, indices):
+        batch = self.ds.__getitems__(indices)
+        if self.evaluation is None:
+            batch.pop("eval", None)
+        else:
+            batch["eval"] = torch.full((len(indices),), float(self.evaluation))
+        return batch
+
+
+class TestEvalWeight:
+    def test_blend_values(self):
+        result = torch.tensor([1.0, 1.0, -1.0, 0.0])
+        ev = torch.tensor([0.0, -400.0, 400.0, 100000.0])
+        p = 1 / (1 + math.exp(-1))          # win probability at eval = 400
+        got = blend_value_target(result, ev, 0.5)
+        want = [0.5, 0.5 - 0.5 * (2 * p - 1), -0.5 + 0.5 * (2 * p - 1), 0.5]
+        assert got.tolist() == pytest.approx(want, abs=1e-6)
+
+    def test_missing_evaluations_keep_the_result(self):
+        result = torch.tensor([1.0, -1.0])
+        assert blend_value_target(result, torch.tensor([math.nan, MISSING]), 1.0).tolist() == [1.0, -1.0]
+        # Datasets that read CSA files directly deliver integers.
+        assert blend_value_target(result, torch.tensor([MISSING, MISSING]), 0.5).tolist() == [1.0, -1.0]
+
+    @pytest.mark.parametrize("weight", [-0.1, 1.1])
+    def test_out_of_range_weight_raises(self, tmp_path, weight):
+        with pytest.raises(ValueError, match="eval_weight"):
+            BonanzaTrainer(_cfg(tmp_path, eval_weight=weight))
+
+    def test_value_loss_uses_the_mixed_target(self, tmp_path, packed_dir):
+        # Weight 1 and a huge evaluation make every target exactly +1.
+        ds = _WithEval(PackedDataset(packed_dir), 1e6)
+        trainer = BonanzaTrainer(_cfg(tmp_path))
+        trainer.network.eval()
+        batch = ds.__getitems__(list(range(len(ds))))
+        with torch.no_grad():
+            _, value = trainer.network(batch["input"].to(trainer.device))
+            value_loss = trainer._forward_losses(batch, eval_weight=1.0)[2]
+        assert value_loss.item() == pytest.approx(((value - 1) ** 2).mean().item(), rel=1e-4)
+
+    def test_training_uses_it_and_validation_does_not(self, tmp_path, packed_dir):
+        ds = _WithEval(PackedDataset(packed_dir), 1e6)
+        runs = {}
+        for weight in (0.0, 1.0):
+            torch.manual_seed(0)
+            trainer = BonanzaTrainer(_cfg(tmp_path, eval_weight=weight))
+            before = trainer.evaluate(ds)["value_loss"]
+            trainer.train(ds)
+            runs[weight] = before, trainer.network.state_dict()["value_fc2.weight"].clone()
+        assert runs[0.0][0] == runs[1.0][0]                   # same validation target
+        assert not torch.equal(runs[0.0][1], runs[1.0][1])    # different training target
+
+    def test_dataset_without_evaluations(self, tmp_path, packed_dir):
+        ds = _WithEval(PackedDataset(packed_dir), None)
+        BonanzaTrainer(_cfg(tmp_path)).train(ds)              # fine when unused
+        with pytest.raises(ValueError, match="upgrade_packed"):
+            BonanzaTrainer(_cfg(tmp_path, eval_weight=0.5)).train(ds)
 
 
 def test_log_every_steps(tmp_path, packed_dir, caplog):

@@ -71,6 +71,11 @@ training:
 
   lambda_value: 0.5
 
+  # Share of the engine evaluation in the value target, 0 to 1. The rest
+  # is the game result. 0 = game result only, as in the original v2 run.
+  # Values above 0 need shard format version 2.
+  eval_weight: 0.0
+
   checkpoint_dir: "checkpoints/bonanza_v2"
   # One epoch is hours long, so checkpoint every epoch and every
   # 10,000 steps (~20 min at ~8,500 samples/s).

@@ -20,6 +20,9 @@ checkpoints behave exactly as before):
 - **Learning-rate schedule** (``training.lr_schedule``) — linear warmup
   followed by ``constant``, ``cosine`` or ``step`` decay, updated every
   optimizer step.
+- **Engine evaluations as value targets** (``training.eval_weight``) —
+  train the value head on a mix of the game result and the evaluation
+  written in the game file. See :func:`blend_value_target`.
 - **Validation** — pass ``val_dataset`` to :meth:`BonanzaTrainer.train`
   to measure held-out loss/accuracy after every epoch and keep the best
   model in ``bonanza_best.pt``.
@@ -39,12 +42,50 @@ import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader, IterableDataset
 
+from shogi_dojo.bonanza.annotations import MISSING
 from shogi_dojo.bonanza.network import AlphaZeroNetwork, masked_log_softmax
 
 logger = logging.getLogger(__name__)
 
 OPTIMIZERS = ("adam", "adamw", "sgd")
 LR_SCHEDULES = ("constant", "cosine", "step")
+
+# Engine evaluation (in centipawn-like units) at which the side to move wins
+# about 73% of games: win probability = 1 / (1 + exp(-eval / EVAL_SCALE)).
+EVAL_SCALE = 400.0
+
+
+def blend_value_target(
+    result: torch.Tensor, evaluation: torch.Tensor, eval_weight: float,
+) -> torch.Tensor:
+    """Mix the game result with the engine's evaluation of the position.
+
+    The result alone is a noisy target: every position of a won game is
+    labelled +1, even those where the winner was losing at the time. The
+    engine's evaluation describes the position itself. The mix is::
+
+        target = (1 - eval_weight) * result + eval_weight * eval_value
+
+    where ``eval_value = 2 * win_probability - 1`` puts the evaluation on
+    the value head's scale (-1 = certain loss, +1 = certain win).
+
+    Args:
+        result: ``(B,)`` game results from the side to move's view, in
+            {-1, 0, +1}.
+        evaluation: ``(B,)`` engine evaluations from the side to move's
+            view. Unknown ones are NaN (packed shards) or ``MISSING``
+            (datasets that read CSA files directly).
+        eval_weight: Share of the evaluation, from 0 to 1.
+
+    Returns:
+        ``(B,)`` targets in [-1, +1]. Positions without an evaluation keep
+        the plain game result.
+    """
+    known = torch.isfinite(evaluation) & (evaluation != MISSING)
+    # 2 * sigmoid(x) - 1 is the same function as tanh(x / 2).
+    eval_value = torch.tanh(evaluation.float() / (2 * EVAL_SCALE))
+    mixed = (1.0 - eval_weight) * result + eval_weight * eval_value
+    return torch.where(known, mixed, result)
 
 
 def make_lr_lambda(schedule_cfg: dict, total_steps: Optional[int]) -> Callable[[int], float]:
@@ -114,7 +155,8 @@ class BonanzaTrainer:
     - ``training``: ``epochs``, ``batch_size``, ``lr``, ``weight_decay``,
       ``lambda_value``, ``checkpoint_dir``, ``save_every``, and the
       optional ``save_every_steps``, ``num_workers``, ``pin_memory``,
-      ``optimizer``, ``amp``, ``lr_schedule``, ``log_every_steps``.
+      ``optimizer``, ``amp``, ``lr_schedule``, ``log_every_steps``,
+      ``eval_weight``.
       See ``configs/bonanza/v2.yaml`` for every key with comments.
 
     The dataset is passed to :meth:`train` rather than configured in
@@ -144,6 +186,11 @@ class BonanzaTrainer:
         self.epochs = train_cfg["epochs"]
         self.batch_size = train_cfg["batch_size"]
         self.lambda_value = train_cfg.get("lambda_value", 1.0)
+        # Share of the engine evaluation in the value target (0 = game
+        # result only, the default).
+        self.eval_weight = float(train_cfg.get("eval_weight", 0.0))
+        if not 0.0 <= self.eval_weight <= 1.0:
+            raise ValueError(f"training.eval_weight must be in [0, 1], got {self.eval_weight}")
         self.checkpoint_dir = train_cfg["checkpoint_dir"]
         self.save_every = train_cfg.get("save_every", 10)
 
@@ -298,8 +345,13 @@ class BonanzaTrainer:
             type(self.optimizer).__name__, self.amp,
         )
 
-    def _forward_losses(self, batch: dict) -> tuple[torch.Tensor, ...]:
-        """Move a batch to the device and compute (loss, policy, value, n_correct, n)."""
+    def _forward_losses(
+        self, batch: dict, eval_weight: float = 0.0,
+    ) -> tuple[torch.Tensor, ...]:
+        """Move a batch to the device and compute (loss, policy, value, n_correct, n).
+
+        ``eval_weight`` > 0 mixes engine evaluations into the value target.
+        """
         # non_blocking=True lets the GPU transfer overlap with the
         # just-completed step's compute. Only effective when pin_memory
         # was set on the DataLoader.
@@ -307,6 +359,15 @@ class BonanzaTrainer:
         targets = batch["target"].to(self.device, non_blocking=True)
         masks = batch["legal_mask"].to(self.device, non_blocking=True)
         value_targets = batch["value_target"].to(self.device, non_blocking=True)
+        if eval_weight > 0:
+            if "eval" not in batch:
+                raise ValueError(
+                    "training.eval_weight > 0 needs engine evaluations, but this dataset "
+                    "has none. Convert version 1 shards with "
+                    "scripts/bonanza/upgrade_packed.py."
+                )
+            evaluation = batch["eval"].to(self.device, non_blocking=True)
+            value_targets = blend_value_target(value_targets, evaluation, eval_weight)
 
         # Only the network runs under autocast (float16 convolutions are
         # where the speed-up is). The losses below are computed in
@@ -323,7 +384,7 @@ class BonanzaTrainer:
         flat_log_probs = log_probs.view(inputs.size(0), -1)
         policy_loss = F.nll_loss(flat_log_probs, targets)
 
-        # Value loss: MSE against game outcome.
+        # Value loss: MSE against the game outcome (or the mixed target).
         value_loss = F.mse_loss(value.float().squeeze(-1), value_targets)
 
         loss = policy_loss + self.lambda_value * value_loss
@@ -333,6 +394,10 @@ class BonanzaTrainer:
     @torch.no_grad()
     def evaluate(self, dataset) -> dict:
         """Average loss and top-1 accuracy over ``dataset`` without training.
+
+        The value loss is always measured against the real game results,
+        also when training with ``eval_weight``. That keeps runs with
+        different weights comparable.
 
         Returns:
             Dict with ``loss``, ``policy_loss``, ``value_loss``,
@@ -381,7 +446,8 @@ class BonanzaTrainer:
 
         common_info = (
             f"batch_size={self.batch_size}, num_workers={self.num_workers}, "
-            f"pin_memory={self.pin_memory}, lambda_value={self.lambda_value:.2f}"
+            f"pin_memory={self.pin_memory}, lambda_value={self.lambda_value:.2f}, "
+            f"eval_weight={self.eval_weight:.2f}"
         )
         if is_streaming:
             logger.info(
@@ -419,7 +485,9 @@ class BonanzaTrainer:
 
             self.network.train()
             for batch in loader:
-                loss, policy_loss, value_loss, n_correct, b = self._forward_losses(batch)
+                loss, policy_loss, value_loss, n_correct, b = self._forward_losses(
+                    batch, eval_weight=self.eval_weight,
+                )
 
                 self.optimizer.zero_grad(set_to_none=True)
                 self.scaler.scale(loss).backward()
