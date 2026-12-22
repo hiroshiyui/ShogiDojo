@@ -17,8 +17,9 @@
 # positions should take ~18 h, and the 4 epochs ~3 days. The full run has
 # not been done yet.
 #
-# --resume continues from the NEXT epoch, so an interruption loses the
-# rest of the current one (up to ~18 h of training).
+# After an interruption, pass the newest bonanza_step_*.pt to --resume with
+# the same --packed and --val-fraction. Training continues in the middle of
+# the epoch and loses at most the ~1 h since that checkpoint.
 #
 # wdoor_all_v2 has corrected results: 2.6% of positions changed from a
 # draw to a win or loss, which raises the value loss. Do not compare it

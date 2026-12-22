@@ -167,7 +167,7 @@ Two independent triggers configurable in the YAML:
 - `save_every` (epochs) — periodic snapshot, default `10`.
 - `save_every_steps` (optimizer steps) — mid-epoch snapshot. Essential for the wdoor archive where one epoch can take hours; without it a crash loses everything.
 
-Resume from either kind via `--resume PATH`. Step-checkpoint resumes restart cleanly at the next epoch (mid-epoch resume would require persisting DataLoader/RNG state).
+Resume from either kind via `--resume PATH`. A step checkpoint continues in the middle of its epoch, without repeating or losing positions, as long as you pass the same data and `--val-fraction`. With `--streaming`, the rest of that epoch is skipped instead.
 
 ### Data: Where to Get Kifu
 

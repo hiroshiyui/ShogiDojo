@@ -107,9 +107,10 @@ def main():
     parser.add_argument(
         "--resume", type=str, default=None,
         help="Path to a checkpoint file (.pt) to resume training from. "
-             "Continues from the next epoch after the saved one. If "
-             "resuming from a step-based checkpoint, the remainder of "
-             "that epoch is skipped.",
+             "An epoch checkpoint continues at the next epoch. A step "
+             "checkpoint continues in the middle of its epoch; pass the "
+             "same data and --val-fraction/--val-seed as before. With "
+             "--streaming, the rest of that epoch is skipped instead.",
     )
     parser.add_argument(
         "--val-fraction", type=float, default=None,

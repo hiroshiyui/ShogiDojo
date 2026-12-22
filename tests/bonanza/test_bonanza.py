@@ -511,10 +511,9 @@ class TestBonanzaTrainerResume:
             for n in before:
                 assert torch.equal(before[n], after[n])
 
-    def test_resume_from_step_checkpoint_advances_to_next_epoch(self):
-        # Step checkpoints record the in-progress epoch. Resuming from
-        # one starts the *next* epoch fresh (the partial epoch's
-        # remainder is skipped — documented behaviour).
+    def test_resume_from_step_checkpoint_stays_in_the_epoch(self):
+        # Step checkpoints record the in-progress epoch and the position
+        # in it, so resuming continues that epoch instead of skipping it.
         games = parse_csa_string(SAMPLE_CSA)
         ds = SupervisedDataset.from_games(games)
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -523,15 +522,16 @@ class TestBonanzaTrainerResume:
             cfg["training"]["epochs"] = 2
             cfg["training"]["save_every"] = 100
             cfg["training"]["save_every_steps"] = 2
-            trainer1 = BonanzaTrainer(cfg)
-            trainer1.train(ds)
-            # Step 2 fires mid-epoch 1 (epoch 1 has 3 steps). The
-            # checkpoint records epoch=1, so resume should start at 2.
+            BonanzaTrainer(cfg).train(ds)
 
+            # Step 2 fires in the middle of epoch 1 (3 steps per epoch).
             trainer2 = BonanzaTrainer(cfg)
             trainer2.resume_from(os.path.join(tmpdir, "bonanza_step_00000002.pt"))
-            assert trainer2.start_epoch == 2
+            assert trainer2.start_epoch == 1
             assert trainer2.global_step == 2
+            trainer2.train(ds)
+            # 2 epochs of 3 steps in total, exactly as without interruption.
+            assert trainer2.scheduler.last_epoch == 6
 
 
 class TestBonanzaTrainerSmokeTest:

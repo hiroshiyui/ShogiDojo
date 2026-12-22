@@ -27,6 +27,10 @@ checkpoints behave exactly as before):
   to measure held-out loss/accuracy after every epoch and keep the best
   model in ``bonanza_best.pt``.
 
+A run on a map-style dataset can also be stopped and resumed in the
+middle of an epoch without losing or repeating any position. See
+:class:`EpochShuffleSampler` and :meth:`BonanzaTrainer.resume_from`.
+
 See ``doc/bonanza/Bonanza_Reference.md`` for the full discussion.
 """
 
@@ -36,11 +40,11 @@ import logging
 import math
 import os
 import time
-from typing import Callable, Optional
+from typing import Callable, Iterator, Optional
 
 import torch
 import torch.nn.functional as F
-from torch.utils.data import DataLoader, IterableDataset
+from torch.utils.data import DataLoader, IterableDataset, Sampler
 
 from shogi_dojo.bonanza.annotations import MISSING
 from shogi_dojo.bonanza.network import AlphaZeroNetwork, masked_log_softmax
@@ -146,6 +150,48 @@ def make_lr_lambda(schedule_cfg: dict, total_steps: Optional[int]) -> Callable[[
     return lr_lambda
 
 
+class EpochShuffleSampler(Sampler[int]):
+    """Shuffled sample order that can be rebuilt after a restart.
+
+    PyTorch's own shuffling draws a new random order that is lost when the
+    process ends. Here the order depends only on ``seed`` and the epoch
+    number. A resumed run can therefore rebuild the order of the epoch it
+    was in and skip the samples it has already trained on.
+
+    Args:
+        num_samples: Size of the dataset.
+        seed: Base seed. Each epoch uses ``seed + epoch``, so the order
+            still differs from epoch to epoch.
+    """
+
+    # Indices converted to Python ints at a time. Converting all 184M
+    # indices of the full archive at once would take several GB of memory.
+    _CHUNK = 65_536
+
+    def __init__(self, num_samples: int, seed: int):
+        self.num_samples = num_samples
+        self.seed = seed
+        self.epoch = 0
+        self.start = 0
+
+    def set_epoch(self, epoch: int, start: int = 0) -> None:
+        """Choose the epoch for the next pass, skipping its first ``start`` samples."""
+        self.epoch = epoch
+        self.start = start
+
+    def __iter__(self) -> Iterator[int]:
+        generator = torch.Generator()
+        generator.manual_seed(self.seed + self.epoch)
+        order = torch.randperm(self.num_samples, generator=generator)
+        for i in range(self.start, self.num_samples, self._CHUNK):
+            yield from order[i:i + self._CHUNK].tolist()
+
+    def __len__(self) -> int:
+        # Always the full epoch, also when resuming: the learning-rate
+        # schedule is computed from this length.
+        return self.num_samples
+
+
 class BonanzaTrainer:
     """Supervised policy + value trainer from professional game records.
 
@@ -247,6 +293,12 @@ class BonanzaTrainer:
         self.start_epoch = 1
         self.global_step = 0
         self.best_val_loss = math.inf
+        # Seed of the shuffle order. Drawn once per run in train() and
+        # saved in every checkpoint, so a resumed run keeps the order.
+        self.shuffle_seed: Optional[int] = None
+        # Position inside an unfinished epoch (see _save_checkpoint), or
+        # None to start ``start_epoch`` from its beginning.
+        self._epoch_progress: Optional[dict] = None
 
     def _build_optimizer(self, train_cfg: dict) -> torch.optim.Optimizer:
         """Create the optimizer named by ``training.optimizer``.
@@ -280,14 +332,17 @@ class BonanzaTrainer:
         validation loss. Checkpoints from older runs that lack those
         entries still load; the missing pieces start fresh.
 
-        Sets ``self.start_epoch`` to the epoch *after* the one recorded
-        in the checkpoint, and ``self.global_step`` to the saved step
-        counter, so the next :meth:`train` call continues from there.
+        The next :meth:`train` call then continues as follows:
 
-        Step-based checkpoints (``bonanza_step_*.pt``) are saved
-        mid-epoch; resuming from one skips the remainder of that epoch
-        and restarts at the next one. Exact mid-epoch resume would
-        require DataLoader/RNG state that we do not persist.
+        - From an epoch checkpoint (``bonanza_epoch_*.pt``,
+          ``bonanza_best.pt``): at the start of the next epoch.
+        - From a step checkpoint (``bonanza_step_*.pt``): in the middle of
+          the saved epoch, right after the last position trained on. Pass
+          the same dataset (and the same validation split) as before.
+        - From a step checkpoint without a saved position: at the next
+          epoch, skipping the rest of the saved one. This applies to
+          streaming datasets, whose order cannot be rebuilt, and to
+          checkpoints written before mid-epoch resume existed.
         """
         ckpt = torch.load(
             checkpoint_path, map_location=self.device, weights_only=True,
@@ -300,19 +355,27 @@ class BonanzaTrainer:
         # state and apply it there.
         self._pending_scheduler_state = ckpt.get("scheduler_state_dict")
         self.best_val_loss = float(ckpt.get("best_val_loss", math.inf))
-        self.start_epoch = int(ckpt["epoch"]) + 1
+        self.shuffle_seed = ckpt.get("shuffle_seed")
+        self._epoch_progress = ckpt.get("epoch_progress")
+        self.start_epoch = int(ckpt["epoch"])
+        if self._epoch_progress is None:
+            self.start_epoch += 1  # the saved epoch is finished (or cannot be continued)
         self.global_step = int(ckpt["global_step"])
         logger.info(
             "Resumed from %s (saved epoch=%d, global_step=%d) — "
-            "next epoch=%d",
+            "continuing at epoch %d, sample %d",
             checkpoint_path, ckpt["epoch"], self.global_step, self.start_epoch,
+            self._epoch_progress["samples"] if self._epoch_progress else 0,
         )
 
     def _make_loader(self, dataset, *, train: bool) -> DataLoader:
         is_streaming = isinstance(dataset, IterableDataset)
-        # For IterableDataset, shuffle must be False (the dataset itself
-        # handles shuffling via its internal buffer). Validation is never
+        # An IterableDataset gets no sampler (the dataset itself handles
+        # shuffling via its internal buffer). Validation is never
         # shuffled — order does not affect the averaged metrics.
+        sampler = None
+        if train and not is_streaming:
+            sampler = EpochShuffleSampler(len(dataset), self.shuffle_seed)
         # persistent_workers=True keeps workers alive across epochs —
         # saves the reset cost that otherwise runs the streaming
         # dataset's per-worker file shuffle + RNG setup every epoch.
@@ -321,7 +384,7 @@ class BonanzaTrainer:
         return DataLoader(
             dataset,
             batch_size=self.batch_size,
-            shuffle=train and not is_streaming,
+            sampler=sampler,
             drop_last=False,
             num_workers=self.num_workers,
             pin_memory=self.pin_memory,
@@ -337,6 +400,12 @@ class BonanzaTrainer:
         self.scheduler = torch.optim.lr_scheduler.LambdaLR(self.optimizer, lr_lambda)
         if self._pending_scheduler_state is not None:
             self.scheduler.load_state_dict(self._pending_scheduler_state)
+            # Creating the scheduler above reset the optimizer to the LR of
+            # step 0, and load_state_dict does not touch the optimizer.
+            # Without this, the first step after a resume would use the
+            # tiny warmup LR.
+            for group, lr in zip(self.optimizer.param_groups, self.scheduler.get_last_lr()):
+                group["lr"] = lr
             self._pending_scheduler_state = None
         logger.info(
             "LR schedule: %s (total_steps=%s, warmup_steps=%d), optimizer=%s, amp=%s",
@@ -440,6 +509,19 @@ class BonanzaTrainer:
         os.makedirs(self.checkpoint_dir, exist_ok=True)
 
         is_streaming = isinstance(dataset, IterableDataset)
+        dataset_size = None if is_streaming else len(dataset)
+        progress, self._epoch_progress = self._epoch_progress, None
+        if progress is not None and progress["dataset_size"] != dataset_size:
+            # With other data the saved position would point at the wrong
+            # samples, so some would be repeated and others never seen.
+            raise ValueError(
+                f"The checkpoint was saved in the middle of an epoch over "
+                f"{progress['dataset_size']} samples, but this dataset has "
+                f"{'no fixed size' if dataset_size is None else dataset_size}. Resume with "
+                "the same data and validation split, or from an epoch checkpoint."
+            )
+        if self.shuffle_seed is None:
+            self.shuffle_seed = int(torch.randint(2**31, (1,)))
         loader = self._make_loader(dataset, train=True)
         steps_per_epoch = None if is_streaming else len(loader)
         self._build_scheduler(steps_per_epoch)
@@ -482,6 +564,17 @@ class BonanzaTrainer:
             sums = torch.zeros(4, device=self.device)  # loss, policy, value, correct
             total_samples = 0
             n_batches = 0
+            if progress is not None:
+                # Continue the interrupted epoch, including its running
+                # averages, so its log lines cover the whole epoch.
+                sums = torch.tensor(progress["sums"], device=self.device)
+                total_samples = progress["samples"]
+                n_batches = progress["batches"]
+                progress = None
+            # Only samples from this process count towards samples/s.
+            resumed_samples = total_samples
+            if not is_streaming:
+                loader.sampler.set_epoch(epoch, start=total_samples)
 
             self.network.train()
             for batch in loader:
@@ -513,6 +606,13 @@ class BonanzaTrainer:
                         epoch=epoch,
                         global_step=global_step,
                         label=f"step_{global_step:08d}",
+                        # A streaming dataset cannot return to a position.
+                        epoch_progress=None if is_streaming else {
+                            "samples": total_samples,
+                            "batches": n_batches,
+                            "sums": sums.tolist(),
+                            "dataset_size": dataset_size,
+                        },
                     )
 
                 if self.log_every_steps and global_step % self.log_every_steps == 0:
@@ -524,7 +624,7 @@ class BonanzaTrainer:
                         global_step, epoch, n_batches, steps_per_epoch or "?",
                         s[0] / n_batches, s[1] / n_batches, s[2] / n_batches,
                         100 * s[3] / total_samples, self.optimizer.param_groups[0]["lr"],
-                        total_samples / max(elapsed, 1e-9),
+                        (total_samples - resumed_samples) / max(elapsed, 1e-9),
                     )
 
             elapsed = time.time() - t0
@@ -533,7 +633,7 @@ class BonanzaTrainer:
             avg_ploss = s[1] / max(n_batches, 1)
             avg_vloss = s[2] / max(n_batches, 1)
             accuracy = s[3] / max(total_samples, 1)
-            samples_per_sec = total_samples / elapsed if elapsed > 0 else 0.0
+            samples_per_sec = (total_samples - resumed_samples) / max(elapsed, 1e-9)
 
             logger.info(
                 "Epoch %d/%d  loss=%.4f (policy=%.4f value=%.4f)  "
@@ -575,7 +675,7 @@ class BonanzaTrainer:
 
     def _save_checkpoint(
         self, *, epoch: int, global_step: int, label: str,
-        val_metrics: Optional[dict] = None,
+        val_metrics: Optional[dict] = None, epoch_progress: Optional[dict] = None,
     ) -> None:
         """Save a checkpoint with the given ``label`` in the filename.
 
@@ -584,6 +684,11 @@ class BonanzaTrainer:
         Every payload includes the current epoch and global step plus
         the optimizer, scheduler and grad-scaler state, so any of them
         can be resumed from.
+
+        ``epoch_progress`` is given for checkpoints inside an epoch. It
+        holds how many samples and batches of the epoch are done, the
+        running metric sums, and the dataset size (to detect a resume with
+        different data).
         """
         path = os.path.join(self.checkpoint_dir, f"bonanza_{label}.pt")
         payload = {
@@ -592,7 +697,10 @@ class BonanzaTrainer:
             "model_state_dict": self.network.state_dict(),
             "optimizer_state_dict": self.optimizer.state_dict(),
             "best_val_loss": self.best_val_loss,
+            "shuffle_seed": self.shuffle_seed,
         }
+        if epoch_progress is not None:
+            payload["epoch_progress"] = epoch_progress
         if self.scheduler is not None:
             payload["scheduler_state_dict"] = self.scheduler.state_dict()
         if self.amp:

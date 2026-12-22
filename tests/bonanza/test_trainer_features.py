@@ -8,6 +8,9 @@ Coverage goals:
     checkpointed and restored on resume (resumed run == uninterrupted
     run), old checkpoints without scheduler state still resume,
     streaming datasets need an explicit total_steps.
+  - Mid-epoch resume: same final weights as an uninterrupted run, no
+    position repeated or lost, clear error for other data, old and
+    streaming checkpoints continue at the next epoch.
   - AMP: disabled with a warning on CPU; on CUDA trains, keeps losses
     finite and checkpoints the grad-scaler state.
   - Validation: evaluate() metrics and side-effect freedom,
@@ -32,7 +35,12 @@ import yaml
 from shogi_dojo.bonanza.annotations import MISSING
 from shogi_dojo.bonanza.dataset import StreamingSupervisedDataset
 from shogi_dojo.bonanza.packed import PackedDataset, preprocess_csa_files
-from shogi_dojo.bonanza.trainer import BonanzaTrainer, blend_value_target, make_lr_lambda
+from shogi_dojo.bonanza.trainer import (
+    BonanzaTrainer,
+    EpochShuffleSampler,
+    blend_value_target,
+    make_lr_lambda,
+)
 from tests.bonanza.test_packed import _REPO_ROOT, _write_games
 
 
@@ -204,6 +212,144 @@ class TestSchedulerInTraining:
         )
         trainer.train(ds)
         assert trainer.scheduler.last_epoch > 0
+
+
+# ---------------------------------------------------------------------------
+# Mid-epoch resume
+# ---------------------------------------------------------------------------
+
+
+class _Stop(Exception):
+    """Stands in for a crash or Ctrl-C in the middle of an epoch."""
+
+
+def _train_until_step(trainer: BonanzaTrainer, step: int, *args, **kwargs) -> None:
+    """Run ``trainer.train(...)`` but die right after checkpoint ``step`` is saved."""
+    save = trainer._save_checkpoint
+
+    def save_then_stop(**kw):
+        save(**kw)
+        if kw["global_step"] == step:
+            raise _Stop
+
+    trainer._save_checkpoint = save_then_stop
+    with pytest.raises(_Stop):
+        trainer.train(*args, **kwargs)
+
+
+class TestEpochShuffleSampler:
+    def test_order_is_a_reproducible_shuffle(self):
+        a, b = EpochShuffleSampler(100, seed=5), EpochShuffleSampler(100, seed=5)
+        a.set_epoch(1)
+        b.set_epoch(1)
+        assert list(a) == list(b) != list(range(100))
+        assert sorted(a) == list(range(100))
+
+    def test_order_changes_with_epoch_and_seed(self):
+        a, b = EpochShuffleSampler(100, seed=5), EpochShuffleSampler(100, seed=9)
+        first = list(a)
+        assert first != list(b)
+        a.set_epoch(1)
+        assert first != list(a)
+
+    @pytest.mark.parametrize("start", [0, 1, 7, 37, 100])
+    def test_start_skips_exactly_the_first_samples(self, start, monkeypatch):
+        # A small chunk size, so the skip also lands inside later chunks.
+        monkeypatch.setattr(EpochShuffleSampler, "_CHUNK", 8)
+        sampler = EpochShuffleSampler(100, seed=5)
+        full = list(sampler)
+        sampler.set_epoch(0, start=start)
+        assert list(sampler) == full[start:]
+        assert len(sampler) == 100  # the LR schedule needs the full length
+
+
+class TestMidEpochResume:
+    # Batches of 4 over the ~20 positions of ``packed_dir``.
+    _TRAINING = {
+        "epochs": 2, "save_every_steps": 1, "log_every_steps": 1,
+        "lr_schedule": {"type": "cosine", "warmup_steps": 2},
+    }
+
+    @pytest.fixture(autouse=True)
+    def _on_cpu(self, monkeypatch):
+        # GPU results differ slightly between two identical runs, which
+        # would hide small resume errors. The CPU repeats them exactly.
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+
+    @pytest.mark.parametrize("num_workers", [0, 2])
+    @pytest.mark.parametrize("where", ["middle", "end of epoch 1", "epoch 2"])
+    def test_same_result_as_uninterrupted_run(
+        self, tmp_path, packed_dir, where, num_workers,
+    ):
+        ds = PackedDataset(packed_dir)
+        per_epoch = math.ceil(len(ds) / 4)
+        step = {"middle": 2, "end of epoch 1": per_epoch, "epoch 2": per_epoch + 2}[where]
+        cfg = _cfg(tmp_path / "a", num_workers=num_workers, **self._TRAINING)
+
+        # Same torch seed → same initial weights and same shuffle seed.
+        torch.manual_seed(0)
+        full = BonanzaTrainer(cfg)
+        full.train(ds, val_dataset=ds)
+
+        cfg["training"]["checkpoint_dir"] = str(tmp_path / "b")
+        torch.manual_seed(0)
+        _train_until_step(BonanzaTrainer(cfg), step, ds, val_dataset=ds)
+
+        torch.manual_seed(123)  # a new process has a different random state
+        resumed = BonanzaTrainer(cfg)
+        resumed.resume_from(str(tmp_path / "b" / f"bonanza_step_{step:08d}.pt"))
+        resumed.train(ds, val_dataset=ds)
+
+        assert resumed.best_val_loss == pytest.approx(full.best_val_loss)
+        for name, value in full.network.state_dict().items():
+            torch.testing.assert_close(resumed.network.state_dict()[name], value, msg=name)
+
+    def test_epoch_averages_cover_the_whole_epoch(self, tmp_path, packed_dir, caplog):
+        ds = PackedDataset(packed_dir)
+        cfg = _cfg(tmp_path, **{**self._TRAINING, "epochs": 1})
+
+        def epoch_line():
+            line = [m for m in caplog.messages if m.startswith("Epoch 1/1")][-1]
+            return line.split("lr=")[0]  # drop the timing
+
+        with caplog.at_level(logging.INFO):
+            torch.manual_seed(0)
+            BonanzaTrainer(cfg).train(ds)
+            expected = epoch_line()
+            resumed = BonanzaTrainer(cfg)
+            resumed.resume_from(str(tmp_path / "bonanza_step_00000002.pt"))
+            resumed.train(ds)
+        assert epoch_line() == expected
+        assert sum(m.startswith("Epoch 1/1") for m in caplog.messages) == 2
+
+    def test_different_dataset_is_refused(self, tmp_path, packed_dir):
+        ds = PackedDataset(packed_dir)
+        BonanzaTrainer(_cfg(tmp_path, **self._TRAINING)).train(ds)
+        resumed = BonanzaTrainer(_cfg(tmp_path, **self._TRAINING))
+        resumed.resume_from(str(tmp_path / "bonanza_step_00000002.pt"))
+        with pytest.raises(ValueError, match="same data and validation split"):
+            resumed.train(PackedDataset(packed_dir, shard_ids=[0, 1]))
+
+    def test_old_step_checkpoint_continues_at_next_epoch(self, tmp_path, packed_dir):
+        ds = PackedDataset(packed_dir)
+        BonanzaTrainer(_cfg(tmp_path, **self._TRAINING)).train(ds)
+        path = tmp_path / "bonanza_step_00000002.pt"
+        ckpt = torch.load(path, weights_only=True)
+        del ckpt["epoch_progress"], ckpt["shuffle_seed"]
+        torch.save(ckpt, path)
+        resumed = BonanzaTrainer(_cfg(tmp_path, **self._TRAINING))
+        resumed.resume_from(str(path))
+        assert resumed.start_epoch == 2
+        resumed.train(ds)  # must not raise
+
+    def test_streaming_checkpoint_continues_at_next_epoch(self, tmp_path):
+        ds = StreamingSupervisedDataset(_write_games(tmp_path, 3), buffer_size=4)
+        cfg = _cfg(tmp_path / "ckpt", epochs=2, save_every_steps=1)
+        BonanzaTrainer(cfg).train(ds)
+        resumed = BonanzaTrainer(cfg)
+        resumed.resume_from(str(tmp_path / "ckpt" / "bonanza_step_00000001.pt"))
+        assert resumed.start_epoch == 2
+        resumed.train(ds)  # must not raise
 
 
 # ---------------------------------------------------------------------------

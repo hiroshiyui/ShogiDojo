@@ -461,7 +461,8 @@ Two independent checkpoint triggers:
 Step-based checkpoints are named ``bonanza_step_NNNNNNNN.pt``; epoch-
 based are ``bonanza_epoch_NNNN.pt``. Both payloads include ``epoch``,
 ``global_step``, ``model_state_dict``, and ``optimizer_state_dict`` —
-everything the trainer needs to resume.
+everything the trainer needs to resume. Step checkpoints also store the
+position inside the epoch.
 
 ### Resuming Training
 
@@ -473,17 +474,28 @@ python train_bonanza.py --resume checkpoints/bonanza_epoch_0010.pt \
     --data-list data/wdoor_files.txt --streaming
 ```
 
-Internally, ``BonanzaTrainer.resume_from(path)`` restores the model
-and optimizer state and sets ``start_epoch = saved_epoch + 1`` and
-``global_step = saved_global_step``. The next ``train()`` call picks
-up from there, and step-numbered checkpoint filenames continue
-counting from where the previous run left off.
+What happens next depends on the checkpoint:
 
-Resuming from a **step-based** checkpoint skips the remainder of the
-in-progress epoch — the trainer restarts cleanly at the next epoch.
-Exact mid-epoch resume is not supported because the DataLoader/RNG
-state is not persisted; for streaming datasets this is unavoidable
-without a substantial bookkeeping overhead.
+| Checkpoint | Training continues |
+|---|---|
+| ``bonanza_epoch_*.pt``, ``bonanza_best.pt`` | at the start of the next epoch |
+| ``bonanza_step_*.pt`` (packed or in-memory data) | in the middle of its epoch, right after the last position trained on |
+| ``bonanza_step_*.pt`` (``--streaming``, or saved before 2026-12-22) | at the next epoch; the rest of the saved one is skipped |
+
+So an interrupted packed run loses only the work since its last step
+checkpoint. You can also use this to pause training on purpose: stop it
+after a "checkpoint saved" log line and resume later.
+
+**How mid-epoch resume works.** The shuffled order of each epoch depends
+only on a seed and the epoch number (``EpochShuffleSampler``). A step
+checkpoint stores that seed and how many positions of the epoch are
+done. The resumed run rebuilds the same order and skips those positions,
+so none is repeated or lost. A streaming dataset shuffles inside its
+worker processes, so its order cannot be rebuilt this way.
+
+Pass the **same data, ``--val-fraction`` and ``--val-seed``** as before.
+The trainer refuses to continue an epoch if the number of training
+positions has changed.
 
 If ``training.epochs`` in the config is less than or equal to the
 saved epoch (e.g. you resumed from the final checkpoint without
