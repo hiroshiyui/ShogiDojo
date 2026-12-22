@@ -74,6 +74,8 @@ training:
   # Share of the engine evaluation in the value target, 0 to 1. The rest
   # is the game result. 0 = game result only, as in the original v2 run.
   # Values above 0 need shard format version 2.
+  # Keep it at 0: in a short fine-tuning test, 0.5 and 1.0 both predicted
+  # real results worse, with no change in move accuracy (see doc/TODO.md).
   eval_weight: 0.0
 
   checkpoint_dir: "checkpoints/bonanza_v2"

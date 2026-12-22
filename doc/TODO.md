@@ -12,11 +12,6 @@
   not saturated. Benchmarked at ~2,900 samples/s with AMP on an RTX
   3060, so 4 epochs take ~3 days; no preprocessing needed (reuse
   `data/packed/wdoor_all`).
-- [ ] **Train the value head on a blend of game result and engine
-  evaluation.** On held-out 2023-2025 games the evaluations predict the
-  result better than v2's value head from move 41 on (mean squared error
-  0.56 vs 0.64 overall), but worse before that, so the blend weight may
-  need to depend on the move number.
 - [ ] **Filter training games by player rating** *(low priority)*. Version
   2 shards store the ratings, but v2's move accuracy is similar for
   movers rated 1500 to 4000+, so little gain is expected.
@@ -75,3 +70,22 @@ to be replayed). See `doc/bonanza/Bonanza_Reference.md`.
 Removed the NNUE and AlphaZero self-play pipelines to focus on Bonanza.
 The network, encoding, rules, search and match code that Bonanza uses
 moved into `src/shogi_dojo/bonanza/`.
+
+### Engine evaluations in the value target — Done, not adopted (2026-12-22)
+
+Engine evaluations predict held-out results better than v2's value head
+from move 41 on, so we tried mixing them into the value target
+(`training.eval_weight`). It made result prediction worse. v2 was trained
+for one more pass on the same 9.7M positions with three weights, then
+measured against real results on about 880K held-out positions:
+
+| `eval_weight` | Value MSE (lower is better) | Change vs 0.0 (95% margin) | Move accuracy |
+|---|---|---|---|
+| 0.0 | 0.5645 | – | 54.26% |
+| 0.5 | 0.5804 | +0.016 (±0.007) | 54.28% |
+| 1.0 | 0.6187 | +0.054 (±0.017) | 54.27% |
+
+The loss was worse at every stage of the game, most around moves 21–40,
+and rescaling the network's values did not remove it. `eval_weight` stays
+at 0. Not covered: weights below 0.5, training from scratch, and playing
+strength (no matches were played).
