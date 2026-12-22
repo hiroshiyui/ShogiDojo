@@ -25,7 +25,7 @@ Commit all staged and unstaged changes, grouped by topic into separate commits, 
 7. For each topic group, stage the relevant files and create a commit with:
    - A short summary line (imperative mood, under 72 chars)
    - An optional body with details if the change is non-trivial
-   - A `Co-Authored-By: Claude Opus 4.6 (1M context) <noreply@anthropic.com>` trailer
+   - A `Co-Authored-By: Claude Code <noreply@anthropic.com>` trailer (no model name, so it stays correct when the model changes)
    - Use a HEREDOC for the commit message to ensure correct formatting
 8. After all commits are created, run `git log --oneline origin/main..HEAD` (or the appropriate remote tracking branch) to list the commits that will be pushed.
 9. Show the user the list of commits and ask for confirmation before pushing.
