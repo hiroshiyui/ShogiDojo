@@ -54,12 +54,14 @@ Completed section for details. Open items:
   not saturated. Benchmarked at ~2,900 samples/s with AMP on an RTX
   3060, so 4 epochs take ~3 days; no preprocessing needed (reuse
   `data/packed/wdoor_all`).
-- [ ] **Filter training games by player rating.** Floodgate CSA files
-  carry player ratings as comment lines (`'black_rate:<name>:3833.0`,
-  `'white_rate:...`); training only on games where both players
-  exceed a threshold should raise move quality. Needs the rating
-  recorded at preprocessing time (e.g. a per-game field in the shard
-  `meta`) so the filter can be changed without re-preprocessing.
+- [ ] **Train the value head on a blend of game result and engine
+  evaluation.** On held-out 2023-2025 games the evaluations predict the
+  result better than v2's value head from move 41 on (mean squared error
+  0.56 vs 0.64 overall), but worse before that, so the blend weight may
+  need to depend on the move number.
+- [ ] **Filter training games by player rating** *(low priority)*. Version
+  2 shards store the ratings, but v2's move accuracy is similar for
+  movers rated 1500 to 4000+, so little gain is expected.
 - [ ] **Investigate data augmentation.** A left-right mirror doubles
   the data, but Shogi's starting position is not mirror-symmetric
   (rook and bishop swap sides), so mirrored games are legal but come
@@ -185,6 +187,13 @@ detects each checkpoint's architecture, so differently-sized networks
 can play each other. Artifacts committed as `bonanza_v2.onnx` and
 `checkpoints/bonanza_v2/`; results in `doc/bonanza/Bonanza_Reference.md`
 "v2 results".
+
+### Shard format version 2 — Done (2026-12-22)
+
+Packed shards also store engine evaluations and player ratings, and take
+results from the server's summary line. The full archive was upgraded with
+`scripts/bonanza/upgrade_packed.py` in 51 minutes (30 of 1,591 shards had
+to be replayed). See `doc/bonanza/Bonanza_Reference.md`.
 
 ### AlphaZero Survey — Done (2026-04-16)
 

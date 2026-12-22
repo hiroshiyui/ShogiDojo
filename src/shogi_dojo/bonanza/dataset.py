@@ -43,6 +43,7 @@ from shogi_dojo.alphazero.encoding import (
     legal_move_mask,
 )
 from shogi_dojo.alphazero.rules import board_to_position, shogi_move_to_move
+from shogi_dojo.bonanza.annotations import MISSING, parse_annotations
 from shogi_dojo.nnue.constants import (
     BLACK,
     WHITE,
@@ -65,6 +66,9 @@ def parse_csa_string(csa_text: str) -> list[dict]:
     - ``"moves"`` — list of USI move strings (e.g. ``"7g7f"``).
     - ``"winner"`` — ``"b"`` (Black won), ``"w"`` (White won), or
       ``None`` for draws / unknown.
+    - ``"evals"``, ``"black_rate"``, ``"white_rate"`` — engine
+      evaluations and player ratings, if the file has them. See
+      :class:`shogi_dojo.bonanza.annotations.GameAnnotations`.
 
     Args:
         csa_text: The full CSA text, which may contain one or multiple
@@ -80,20 +84,23 @@ def parse_csa_string(csa_text: str) -> list[dict]:
         logger.warning("CSA parse failed: %s", e)
         return []
 
+    # python-shogi accepts only one game per text, so these belong to it.
+    notes = parse_annotations(csa_text)
     for raw in parsed:
         moves = raw.get("moves", [])
         # Skip degenerate entries (e.g., empty-string input produces a
         # zero-move "game" from the CSA parser).
         if not moves:
             continue
-        winner = raw.get("win")
-        # Normalize winner: python-shogi returns 'b', 'w', or '-'/None.
-        if winner not in ("b", "w"):
-            winner = None
         games.append({
             "sfen": raw.get("sfen", shogi.STARTING_SFEN),
             "moves": moves,
-            "winner": winner,
+            # Not python-shogi's own result: it reports some decided games
+            # (e.g. %KACHI) as having no winner.
+            "winner": notes.winner,
+            "evals": notes.evals,
+            "black_rate": notes.black_rate,
+            "white_rate": notes.white_rate,
         })
     return games
 
@@ -125,11 +132,17 @@ def replay_game(
 
     Returns:
         A list of sample dicts, each with keys ``"input"``,
-        ``"target"``, ``"legal_mask"``, ``"value_target"``.
+        ``"target"``, ``"legal_mask"``, ``"value_target"``, plus the
+        integers ``"eval"`` (the mover's evaluation, positive = good for
+        the side to move), ``"rating_own"`` and ``"rating_opp"`` (side to
+        move / opponent). These are ``annotations.MISSING`` if unknown.
     """
     board = shogi.Board(game.get("sfen", shogi.STARTING_SFEN))
     moves = game.get("moves", [])
     winner = game.get("winner")
+    evals = game.get("evals", [])
+    black_rate = game.get("black_rate", MISSING)
+    white_rate = game.get("white_rate", MISSING)
 
     samples: list[dict] = []
 
@@ -176,6 +189,9 @@ def replay_game(
                 "target": target_index,
                 "legal_mask": mask,
                 "value_target": value_target,
+                "eval": evals[ply - 1] if ply <= len(evals) else MISSING,
+                "rating_own": black_rate if stm == BLACK else white_rate,
+                "rating_opp": white_rate if stm == BLACK else black_rate,
             })
 
         # Apply the move.

@@ -309,6 +309,52 @@ Notes:
   segfaulted and the old `multiprocessing.Pool` code waited forever for
   the lost shard.)
 
+#### Evaluations, ratings and corrected results (shard format version 2)
+
+Floodgate files contain more than moves: most engines write their own
+evaluation after each move, and the server records ratings and the
+official result. ``src/shogi_dojo/bonanza/annotations.py`` reads these,
+and version 2 shards store them per position. ``PackedDataset`` returns
+them as extra batch entries, with NaN where a value is unknown:
+
+| Entry | Meaning |
+|---|---|
+| ``eval`` | The mover's evaluation before the move, positive = good for the side to move. Win probability ≈ ``1 / (1 + exp(-eval / 400))`` |
+| ``rating_own``, ``rating_opp`` | Floodgate ratings of the side to move and the opponent |
+
+The trainer does not use them yet. In a sample of 250 games per year,
+78–99% of moves have an evaluation (91% or more in every year since 2015).
+
+Version 2 also corrects ``value_target``. Version 1 took the result from
+python-shogi, which reports no winner for ``%KACHI`` and for games
+without a ``%`` line (often losses on time). About 2% of sampled games
+had a winner but were labelled as draws. Version 2 uses the server's
+``'summary:`` line instead.
+
+Upgrading the full archive (188.4M positions, 2026-12-22) gave a winner to
+4.85M positions (2.6%) that had been labelled as draws; 3.6% are still
+draws. 86% of positions have an evaluation and 65% have the mover's rating.
+
+In 85 games (6,034 positions) the upgrade swapped winner and loser. All
+are games the server ended as ``abnormal``, where the player who had just
+moved was declared the loser. Version 1 had assumed that the side to move
+resigned. The new labels follow the server, but such a result does not
+always reflect the position: the last evaluation often favours the loser.
+
+Version 1 datasets stay readable. To convert one, extract the CSA files
+(see "Data Sources" below) and run:
+
+```bash
+python scripts/bonanza/upgrade_packed.py \
+    --input data/packed/wdoor_all --output data/packed/wdoor_all_v2 \
+    --workers 8
+```
+
+This reads only the text of the games and hard-links the unchanged
+arrays, so it needs no replay and almost no extra disk space. The old
+dataset is not modified. A shard whose rows cannot be matched to its
+files with certainty is replayed from scratch.
+
 ### GPU Utilization Tuning
 
 The default `configs/bonanza/default.yaml` includes three settings that

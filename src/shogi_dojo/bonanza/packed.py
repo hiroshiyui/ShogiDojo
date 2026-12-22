@@ -35,6 +35,9 @@ A packed dataset is a directory::
         scalars.npy        # (N, 17)   float32 — constant planes 28..44
         target.npy         # (N,)      uint16 — professional's move index
         value.npy          # (N,)      int8   — game outcome for STM (+1/0/-1)
+        eval.npy           # (N,)      int16  — engine evaluation for STM
+        rating_own.npy     # (N,)      int16  — rating of the side to move
+        rating_opp.npy     # (N,)      int16  — rating of the opponent
         legal_offsets.npy  # (N + 1,)  int64  — row pointers into legal_indices
         legal_indices.npy  # (M,)      uint16 — flat policy indices of legal moves
       shard_00001/
@@ -55,6 +58,12 @@ The legal-move mask has 11,259 entries but only ~80–120 of them are
 the list of ``True`` positions ("CSR" / ragged-array layout):
 ``legal_indices[legal_offsets[i]:legal_offsets[i + 1]]`` are the legal
 move indices of sample ``i``.
+
+``eval`` and the ratings come from floodgate's comments (see
+:mod:`shogi_dojo.bonanza.annotations`); ``-32768`` means "unknown". They
+were added in format version 2, together with corrected game results.
+Version 1 datasets can still be read, but have none of this.
+:func:`upgrade_packed_dataset` converts them without replaying games.
 
 The result is ~550 bytes per sample instead of ~26 KB, and the decoded
 tensors are **bit-for-bit identical** to what
@@ -88,6 +97,7 @@ from shogi_dojo.alphazero.encoding import (
     NUM_MOVE_PLANES,
     POLICY_DIM,
 )
+from shogi_dojo.bonanza.annotations import MISSING, parse_annotations
 from shogi_dojo.bonanza.dataset import parse_csa_file, replay_game
 from shogi_dojo.nnue.constants import NUM_FILES, NUM_RANKS, NUM_SQUARES
 
@@ -99,9 +109,10 @@ logger = logging.getLogger(__name__)
 # ============================================================================
 
 # Bump this whenever the on-disk layout changes. PackedDataset refuses to
-# open a directory written with a different version rather than silently
-# decoding garbage.
-FORMAT_VERSION = 1
+# open a directory written with a version it does not know rather than
+# silently decoding garbage.
+FORMAT_VERSION = 2
+READABLE_VERSIONS = (1, 2)
 
 # Channels [0, NUM_BINARY_PLANES) are 0/1 piece planes → stored as bits.
 NUM_BINARY_PLANES = 28
@@ -121,15 +132,22 @@ SHARD_FILES_LIST = "files.txt"
 SHARD_PREFIX = "shard_"
 _SHARD_DIR_RE = re.compile(rf"{SHARD_PREFIX}\d{{5}}")
 
-# Every array file inside a shard, and the dtype it must have.
-_SHARD_ARRAYS = {
+# Arrays that depend only on the moves. An upgrade reuses them unchanged.
+_POSITION_ARRAYS = {
     "planes": np.uint8,
     "scalars": np.float32,
     "target": np.uint16,
-    "value": np.int8,
     "legal_offsets": np.int64,
     "legal_indices": np.uint16,
 }
+# Extra per-position information added in format version 2.
+_ANNOTATION_ARRAYS = {
+    "eval": np.int16,
+    "rating_own": np.int16,
+    "rating_opp": np.int16,
+}
+# Every array file inside a shard, and the dtype it must have.
+_SHARD_ARRAYS = {**_POSITION_ARRAYS, "value": np.int8, **_ANNOTATION_ARRAYS}
 
 
 # ============================================================================
@@ -143,7 +161,8 @@ def pack_samples(samples: list[dict]) -> dict[str, np.ndarray]:
     Args:
         samples: Sample dicts with keys ``"input"`` (45×9×9 float tensor),
             ``"target"`` (int), ``"legal_mask"`` (139×9×9 bool tensor),
-            ``"value_target"`` (float in {-1, 0, +1}).
+            ``"value_target"`` (float in {-1, 0, +1}). The integers
+            ``"eval"``, ``"rating_own"`` and ``"rating_opp"`` are optional.
 
     Returns:
         A dict with one NumPy array per entry of the on-disk layout
@@ -194,6 +213,10 @@ def pack_samples(samples: list[dict]) -> dict[str, np.ndarray]:
         "value": values.astype(np.int8),
         "legal_offsets": legal_offsets,
         "legal_indices": cols.astype(np.uint16),
+        **{
+            name: np.array([s.get(name, MISSING) for s in samples], dtype=dtype)
+            for name, dtype in _ANNOTATION_ARRAYS.items()
+        },
     }
 
 
@@ -206,6 +229,7 @@ def _empty_arrays() -> dict[str, np.ndarray]:
         "value": np.zeros(0, dtype=np.int8),
         "legal_offsets": np.zeros(1, dtype=np.int64),
         "legal_indices": np.zeros(0, dtype=np.uint16),
+        **{name: np.zeros(0, dtype=dtype) for name, dtype in _ANNOTATION_ARRAYS.items()},
     }
 
 
@@ -215,6 +239,7 @@ def unpack_batch(
     target: np.ndarray,
     value: np.ndarray,
     legal_lists: list[np.ndarray],
+    annotations: Optional[dict[str, np.ndarray]] = None,
 ) -> dict[str, torch.Tensor]:
     """Inverse of :func:`pack_samples` for a batch of B samples.
 
@@ -225,11 +250,15 @@ def unpack_batch(
         value: ``(B,)`` outcomes in {-1, 0, +1}.
         legal_lists: B arrays, each holding that sample's legal move
             indices.
+        annotations: Optional ``(B,)`` int16 arrays ``eval``,
+            ``rating_own`` and ``rating_opp``.
 
     Returns:
         The same batch dict the trainer expects from the other datasets:
         ``input`` (B, 45, 9, 9) float32, ``target`` (B,) int64,
         ``legal_mask`` (B, 139, 9, 9) bool, ``value_target`` (B,) float32.
+        Each annotation is added under its own name as (B,) float32, with
+        NaN where the value is unknown.
     """
     b = planes.shape[0]
 
@@ -247,7 +276,14 @@ def unpack_batch(
         row_ids = np.repeat(np.arange(b), lengths)
         mask[row_ids, np.concatenate(legal_lists).astype(np.int64)] = True
 
+    extras = {}
+    for name, array in (annotations or {}).items():
+        extras[name] = torch.from_numpy(
+            np.where(array == MISSING, np.nan, array).astype(np.float32)
+        )
+
     return {
+        **extras,
         "input": torch.from_numpy(inputs),
         "target": torch.from_numpy(target.astype(np.int64)),
         "legal_mask": torch.from_numpy(mask).view(b, NUM_MOVE_PLANES, NUM_RANKS, NUM_FILES),
@@ -315,7 +351,24 @@ def _build_shard(task: tuple) -> dict:
     takes a single picklable tuple and returns a small summary dict.
     """
     shard_id, files, out_dir, min_ply, max_ply = task
+    arrays, num_games, failed = _replay_files(files, min_ply, max_ply)
+    write_shard(out_dir, shard_id, arrays, files, num_games, failed)
+    return {
+        "shard_id": shard_id,
+        "num_samples": int(arrays["target"].shape[0]),
+        "num_games": num_games,
+        "num_failed": len(failed),
+    }
 
+
+def _replay_files(
+    files: list[str], min_ply: int, max_ply: int,
+) -> tuple[dict[str, np.ndarray], int, list[str]]:
+    """Replay CSA files into shard arrays.
+
+    Returns:
+        ``(arrays, number of games, files that could not be read)``.
+    """
     samples: list[dict] = []
     num_games = 0
     failed: list[str] = []
@@ -330,14 +383,7 @@ def _build_shard(task: tuple) -> dict:
             samples.extend(replay_game(game, min_ply=min_ply, max_ply=max_ply))
             num_games += 1
 
-    arrays = pack_samples(samples)
-    write_shard(out_dir, shard_id, arrays, files, num_games, failed)
-    return {
-        "shard_id": shard_id,
-        "num_samples": int(arrays["target"].shape[0]),
-        "num_games": num_games,
-        "num_failed": len(failed),
-    }
+    return pack_samples(samples), num_games, failed
 
 
 def _init_worker() -> None:
@@ -539,6 +585,190 @@ def _run_in_pool(
 
 
 # ============================================================================
+# Upgrading a version 1 dataset
+# ============================================================================
+
+
+def _relabel(
+    texts: list[str], scalars: np.ndarray, num_games: int, min_ply: int, max_ply: int,
+) -> Optional[dict[str, np.ndarray]]:
+    """Compute a shard's results, evaluations and ratings from CSA text.
+
+    The shard does not record which rows belong to which file, so we match
+    them up by length: the move-number plane jumps back to ``min_ply``
+    whenever a new game starts, and every game must be exactly as long as
+    its file says.
+
+    Returns:
+        The ``value`` array and the annotation arrays, or ``None`` if the
+        lengths do not match everywhere (e.g. a game was cut short at an
+        illegal move). The caller must then replay the files instead.
+    """
+    notes = [n for n in map(parse_annotations, texts) if n.num_moves > 0]
+    expected = [max(0, min(n.num_moves, max_ply) - min_ply + 1) for n in notes]
+
+    move_number = scalars[:, -1]   # channel 44, stored as min(ply, 200) / 200
+    starts = np.nonzero(move_number == np.float32(min_ply / 200.0))[0]
+    lengths = np.diff(np.append(starts, len(move_number)))
+    if (
+        len(notes) != num_games
+        or sum(expected) != len(move_number)
+        or [n for n in expected if n > 0] != lengths.tolist()
+    ):
+        return None
+
+    out = {name: [] for name in ("value", *_ANNOTATION_ARRAYS)}
+    for note, count in zip(notes, expected):
+        # Black plays the odd plies in every standard game.
+        black = (np.arange(min_ply, min_ply + count) % 2) == 1
+        result = {"b": 1, "w": -1, None: 0}[note.winner]
+        out["value"].append(np.where(black, result, -result))
+        out["eval"].append(np.array(note.evals[min_ply - 1:min_ply - 1 + count], dtype=np.int16))
+        out["rating_own"].append(np.where(black, note.black_rate, note.white_rate))
+        out["rating_opp"].append(np.where(black, note.white_rate, note.black_rate))
+    empty = _empty_arrays()
+    return {
+        name: np.concatenate(parts).astype(empty[name].dtype) if parts else empty[name]
+        for name, parts in out.items()
+    }
+
+
+def _upgrade_shard(task: tuple) -> dict:
+    """Worker entry point: convert one version 1 shard."""
+    src, out_dir, csa_dir, strip_prefix, min_ply, max_ply = task
+    src, out_dir = Path(src), Path(out_dir)
+    meta = json.loads((src / SHARD_META_FILE).read_text())
+    listed = (src / SHARD_FILES_LIST).read_text().splitlines()
+    failed = set(meta["failed_files"])
+
+    paths = []
+    for name in listed:
+        relative = name
+        if strip_prefix:
+            if not name.startswith(strip_prefix):
+                raise ValueError(f"{name} does not start with {strip_prefix!r}")
+            relative = name[len(strip_prefix):].lstrip("/")
+        paths.append(Path(csa_dir) / relative if csa_dir else Path(relative))
+
+    # A missing file must stop the upgrade; silently skipping it would
+    # attach the wrong labels to the games after it.
+    texts = [p.read_text(encoding="utf-8") for n, p in zip(listed, paths) if n not in failed]
+    scalars = np.load(src / "scalars.npy")
+    new = None
+    # Odd/even plies tell the colours apart only if Black moves first.
+    if all("\n+\n" in t for t in texts):
+        new = _relabel(texts, scalars, meta["num_games"], min_ply, max_ply)
+
+    replayed = new is None
+    if replayed:
+        logger.info("%s: rows and files do not line up; replaying its games.", src.name)
+        new, meta["num_games"], failed_paths = _replay_files(
+            [str(p) for p in paths], min_ply, max_ply,
+        )
+        meta["failed_files"] = [n for n, p in zip(listed, paths) if str(p) in failed_paths]
+
+    final = out_dir / src.name
+    tmp = out_dir / (src.name + ".tmp")
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    tmp.mkdir(parents=True)
+    for name, dtype in _SHARD_ARRAYS.items():
+        if name in new:
+            np.save(tmp / f"{name}.npy", new[name].astype(dtype, copy=False))
+        else:
+            # A hard link is a second name for the same file: it takes no
+            # extra space, and deleting the old dataset later is safe.
+            # Links do not work across disks, so fall back to copying.
+            try:
+                os.link(src / f"{name}.npy", tmp / f"{name}.npy")
+            except OSError:
+                shutil.copyfile(src / f"{name}.npy", tmp / f"{name}.npy")
+    shutil.copyfile(src / SHARD_FILES_LIST, tmp / SHARD_FILES_LIST)
+    meta["format_version"] = FORMAT_VERSION
+    meta["num_samples"] = int(new["value"].shape[0])
+    (tmp / SHARD_META_FILE).write_text(json.dumps(meta, indent=2))
+    os.replace(tmp, final)
+    return {
+        "shard_id": _shard_id(src), "num_samples": meta["num_samples"], "replayed": replayed,
+    }
+
+
+def upgrade_packed_dataset(
+    src_dir: str | Path,
+    out_dir: str | Path,
+    *,
+    csa_dir: Optional[str | Path] = None,
+    strip_prefix: str = "",
+    shard_ids: Optional[list[int]] = None,
+    num_workers: int = 1,
+    progress: Optional[Callable[[dict], None]] = None,
+) -> int:
+    """Convert a version 1 dataset to version 2 without replaying games.
+
+    Corrects the game results and adds evaluations and ratings. Those need
+    only the text of the CSA files; the slow part of preprocessing (move
+    generation) is reused from the old shards. A shard whose rows cannot
+    be matched to its files with certainty is replayed from scratch.
+
+    ``src_dir`` is not modified. Unfinished runs can be resumed by calling
+    this again.
+
+    Args:
+        src_dir: The version 1 dataset.
+        out_dir: Where to write the version 2 dataset. On the same disk,
+            the unchanged arrays are hard-linked and take no extra space.
+        csa_dir, strip_prefix: Where the CSA files are now. Each path
+            recorded in the shard has ``strip_prefix`` removed and is then
+            looked up in ``csa_dir``. By default the recorded path is used.
+        shard_ids: Convert only these shards (default: all).
+        num_workers: Parallel worker processes.
+        progress: Optional callback, called with each shard's summary dict.
+
+    Returns:
+        The number of shards converted by this call.
+    """
+    src_dir, out_dir = Path(src_dir), Path(out_dir)
+    config = json.loads((src_dir / CONFIG_FILE).read_text())
+    if config.get("format_version") != 1:
+        raise ValueError(f"{src_dir} is not a version 1 dataset.")
+    if src_dir.resolve() == out_dir.resolve():
+        raise ValueError("The output must be a different directory from the input.")
+    if config["min_ply"] >= 200:
+        # The move-number plane stops counting at 200 (see _relabel).
+        raise ValueError("Datasets with min_ply >= 200 cannot be upgraded.")
+    config["format_version"] = FORMAT_VERSION
+    out_dir.mkdir(parents=True, exist_ok=True)
+    config_path = out_dir / CONFIG_FILE
+    if not config_path.exists():
+        config_path.write_text(json.dumps(config, indent=2))
+    elif json.loads(config_path.read_text()) != config:
+        raise ValueError(f"{out_dir} was created with different settings. Use a fresh directory.")
+
+    tasks = [
+        (str(d), str(out_dir), csa_dir and str(csa_dir), strip_prefix,
+         config["min_ply"], config["max_ply"])
+        for d in sorted(src_dir.glob(f"{SHARD_PREFIX}*"))
+        if _SHARD_DIR_RE.fullmatch(d.name)
+        and (d / SHARD_META_FILE).exists()
+        and (shard_ids is None or _shard_id(d) in shard_ids)
+        and not (out_dir / d.name / SHARD_META_FILE).exists()
+    ]
+    if num_workers <= 1:
+        for task in tasks:
+            result = _upgrade_shard(task)
+            if progress is not None:
+                progress(result)
+    else:
+        with ProcessPoolExecutor(num_workers, initializer=_init_worker) as pool:
+            for future in as_completed([pool.submit(_upgrade_shard, t) for t in tasks]):
+                if progress is not None:
+                    progress(future.result())
+                else:
+                    future.result()
+    return len(tasks)
+
+
+# ============================================================================
 # Reading: PackedDataset
 # ============================================================================
 
@@ -582,11 +812,17 @@ class PackedDataset(Dataset):
         if not config_path.exists():
             raise FileNotFoundError(f"{config_path} not found — is {self.root} a packed dataset?")
         self.config = json.loads(config_path.read_text())
-        if self.config.get("format_version") != FORMAT_VERSION:
+        if self.config.get("format_version") not in READABLE_VERSIONS:
             raise ValueError(
                 f"{self.root} has format_version={self.config.get('format_version')}, "
-                f"this code reads version {FORMAT_VERSION}. Re-run preprocessing."
+                f"this code reads versions {READABLE_VERSIONS}. Re-run preprocessing."
             )
+
+        # Version 1 has no evaluations or ratings; batches then lack those keys.
+        self.has_annotations = self.config["format_version"] >= 2
+        self._array_names = [
+            n for n in _SHARD_ARRAYS if self.has_annotations or n not in _ANNOTATION_ARRAYS
+        ]
 
         # Only completed shards are named exactly shard_NNNNN (see
         # write_shard); leftover shard_NNNNN.tmp directories from an
@@ -667,7 +903,7 @@ class PackedDataset(Dataset):
     def _open(self) -> list[dict[str, np.ndarray]]:
         if self._shards is None:
             self._shards = [
-                {name: np.load(d / f"{name}.npy", mmap_mode="r") for name in _SHARD_ARRAYS}
+                {name: np.load(d / f"{name}.npy", mmap_mode="r") for name in self._array_names}
                 for d in self._shard_dirs
             ]
         return self._shards
@@ -684,6 +920,10 @@ class PackedDataset(Dataset):
         scalars = np.empty((b, NUM_SCALAR_PLANES), dtype=np.float32)
         target = np.empty(b, dtype=np.uint16)
         value = np.empty(b, dtype=np.int8)
+        annotations = {
+            name: np.empty(b, dtype=dtype)
+            for name, dtype in _ANNOTATION_ARRAYS.items() if self.has_annotations
+        }
         legal_lists: list[np.ndarray] = [None] * b  # type: ignore[list-item]
 
         # Find which shard each index lives in, then gather shard by shard.
@@ -696,12 +936,14 @@ class PackedDataset(Dataset):
             scalars[pos] = arr["scalars"][local]
             target[pos] = arr["target"][local]
             value[pos] = arr["value"][local]
+            for name, out in annotations.items():
+                out[pos] = arr[name][local]
             offsets = arr["legal_offsets"]
             legal = arr["legal_indices"]
             for p, row in zip(pos, local):
                 legal_lists[p] = legal[offsets[row]:offsets[row + 1]]
 
-        return unpack_batch(planes, scalars, target, value, legal_lists)
+        return unpack_batch(planes, scalars, target, value, legal_lists, annotations)
 
     def __getitem__(self, index: int) -> dict[str, torch.Tensor]:
         """Single-sample access (unbatched tensors), for inspection and tests."""
