@@ -1,0 +1,87 @@
+# =============================================================================
+# Bonanza Method — v3 Configuration (15 blocks × 192 filters)
+# =============================================================================
+# The v2 recipe with a larger network: 10.1M parameters, ~3.3× v2. v2's
+# held-out accuracy was still rising when it stopped, without overfitting,
+# so network size is probably what limits it.
+#
+# Only the network size and the checkpoint folder differ from v2.yaml.
+# Keep it that way, so that a difference in results comes from the size.
+#
+# Use with packed data and a validation split:
+#   python train_bonanza.py --config configs/bonanza/v3.yaml \
+#       --packed data/packed/wdoor_all_v2 --val-fraction 0.02
+#
+# Measured in a 3,000-step trial on an RTX 3060: ~2,840 samples/s and
+# 3.4 GB of GPU memory in use. One epoch over the 184.6M training
+# positions should take ~18 h, and the 4 epochs ~3 days. The full run has
+# not been done yet.
+#
+# --resume continues from the NEXT epoch, so an interruption loses the
+# rest of the current one (up to ~18 h of training).
+#
+# wdoor_all_v2 has corrected results: 2.6% of positions changed from a
+# draw to a win or loss, which raises the value loss. Do not compare it
+# with the value loss in v2's log; run both networks on the same shards.
+# =============================================================================
+
+model:
+  num_blocks: 15
+  num_filters: 192
+  value_head_hidden: 128
+
+training:
+  # 4 passes over ~185M positions ≈ 740M samples — about as many
+  # samples as v1 saw in its 50 epochs, but ~10× more distinct ones.
+  # (6 epochs would take ~4.5 days; the cosine schedule adapts either way.)
+  epochs: 4
+
+  batch_size: 1024
+
+  # Packed data decodes at ~85K+ samples/s with even one worker, so a
+  # few workers are plenty (they only need to stay ahead of the GPU).
+  num_workers: 4
+  pin_memory: true
+
+  # Mixed precision (float16 on CUDA). Ignored on CPU.
+  amp: true
+
+  # adam | adamw | sgd. AdamW applies weight decay directly to the
+  # weights (decoupled from Adam's gradient scaling), so the decay value
+  # means "shrink weights by lr × weight_decay per step" — hence the
+  # larger value than the Adam-style 1e-4 in default.yaml.
+  optimizer: adamw
+  lr: 1.0e-3
+  weight_decay: 1.0e-2
+
+  # Learning-rate schedule, updated every optimizer step.
+  #   type:          constant | cosine | step
+  #   warmup_steps:  linear ramp from ~0 to lr over this many steps.
+  #   min_lr_ratio:  (cosine) final LR = lr × min_lr_ratio.
+  #   milestones / gamma: (step) multiply LR by gamma at these fractions
+  #                  of training, e.g. [0.6, 0.85] and 0.1.
+  #   total_steps:   only needed with streaming datasets (no len());
+  #                  otherwise computed as epochs × batches per epoch.
+  lr_schedule:
+    type: cosine
+    warmup_steps: 2000
+    min_lr_ratio: 0.01
+
+  lambda_value: 0.5
+
+  # Share of the engine evaluation in the value target, 0 to 1. The rest
+  # is the game result. 0 = game result only, as in v2.
+  # Values above 0 need shard format version 2.
+  # Keep it at 0: in a short fine-tuning test, 0.5 and 1.0 both predicted
+  # real results worse, with no change in move accuracy (see doc/TODO.md).
+  eval_weight: 0.0
+
+  checkpoint_dir: "checkpoints/bonanza_v3"
+  # One epoch is hours long, so checkpoint every epoch and every
+  # 10,000 steps (~1 h at ~2,840 samples/s, ~120 MB each, ~9 GB for the full run).
+  save_every: 1
+  save_every_steps: 10000
+
+  # Print running loss / accuracy / LR / throughput every N steps
+  # (~6 min at ~2,840 samples/s).
+  log_every_steps: 1000

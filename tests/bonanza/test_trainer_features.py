@@ -16,7 +16,7 @@ Coverage goals:
     real results, and a clear error for data without evaluations.
   - log_every_steps progress logging.
   - PackedDataset.split / shard_ids subsets.
-  - train_bonanza.py --val-fraction and configs/bonanza/v2.yaml.
+  - train_bonanza.py --val-fraction, configs/bonanza/v2.yaml and v3.yaml.
 """
 
 from __future__ import annotations
@@ -449,3 +449,20 @@ class TestCliAndConfig:
         assert trainer.lr_schedule_cfg["type"] == "cosine"
         n_params = sum(p.numel() for p in trainer.network.parameters())
         assert 2_500_000 < n_params < 4_000_000
+
+    def test_v3_config_is_v2_with_a_larger_network(self, tmp_path):
+        """v3 changes only the network size, so v2 and v3 stay comparable."""
+        configs = {}
+        for name in ("v2", "v3"):
+            with open(f"{_REPO_ROOT}/configs/bonanza/{name}.yaml") as f:
+                configs[name] = yaml.safe_load(f)
+        v2, v3 = configs["v2"], configs["v3"]
+
+        # Separate folders, or a v3 run would overwrite v2's checkpoints.
+        assert v2["training"].pop("checkpoint_dir") != v3["training"].pop("checkpoint_dir")
+        assert v2["training"] == v3["training"]
+
+        v3["training"]["checkpoint_dir"] = str(tmp_path)
+        trainer = BonanzaTrainer(v3)
+        n_params = sum(p.numel() for p in trainer.network.parameters())
+        assert 9_500_000 < n_params < 10_500_000

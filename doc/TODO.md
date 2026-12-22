@@ -9,9 +9,10 @@
   differ, and report Elo with a confidence interval.
 - [ ] **Larger network (15×192, ~10M params) on the packed archive.**
   v2's validation accuracy still rose ~0.7 points per epoch, so it is
-  not saturated. Benchmarked at ~2,900 samples/s with AMP on an RTX
-  3060, so 4 epochs take ~3 days; no preprocessing needed (reuse
-  `data/packed/wdoor_all`).
+  not saturated. The recipe is ready in `configs/bonanza/v3.yaml`. A
+  3,000-step trial ran at ~2,840 samples/s on an RTX 3060, so 4 epochs
+  take ~3 days; no preprocessing needed (reuse
+  `data/packed/wdoor_all_v2`).
 - [ ] **Filter training games by player rating** *(low priority)*. Version
   2 shards store the ratings, but v2's move accuracy is similar for
   movers rated 1500 to 4000+, so little gain is expected.
