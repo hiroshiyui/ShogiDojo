@@ -163,8 +163,24 @@ class TestFpuReductionPlumbing:
         monkeypatch.setattr(mcts.MCTS, "__init__", spy)
         net = _tiny_network()
         run_match(net, net, num_games=2, num_simulations=1, move_limit=2,
-                  fpu_reduction=0.25)
-        assert seen == [0.25, 0.25]
+                  fpu_reduction=0.4)
+        assert seen == [0.4, 0.4]
+
+    @pytest.mark.parametrize("kwargs, expected", [({}, 0.25), ({"fpu_reduction": None}, None)])
+    def test_run_match_default_and_off(self, monkeypatch, kwargs, expected):
+        from shogi_dojo.bonanza import mcts
+
+        seen = []
+        original = mcts.MCTS.__init__
+
+        def spy(self, *args, **kw):
+            original(self, *args, **kw)
+            seen.append(self.fpu_reduction)
+
+        monkeypatch.setattr(mcts.MCTS, "__init__", spy)
+        net = _tiny_network()
+        run_match(net, net, num_games=2, num_simulations=1, move_limit=2, **kwargs)
+        assert seen == [expected, expected]
 
 
 class TestTerminalValueToWinner:

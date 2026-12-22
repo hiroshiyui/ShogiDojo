@@ -26,7 +26,7 @@ import logging
 
 import torch
 
-from shogi_dojo.bonanza.evaluation import run_match
+from shogi_dojo.bonanza.evaluation import DEFAULT_FPU_REDUCTION, run_match
 from shogi_dojo.bonanza.network import AlphaZeroNetwork, architecture_from_state_dict
 
 
@@ -62,6 +62,11 @@ def _load_network(
     return net
 
 
+def _fpu_value(text: str) -> float | None:
+    """Parse ``--fpu-reduction``: a number, or ``none`` to turn it off."""
+    return None if text.lower() == "none" else float(text)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Match between two network checkpoints")
     parser.add_argument("--network-a", type=str, required=True,
@@ -73,9 +78,10 @@ def main() -> None:
     parser.add_argument("--num-simulations", type=int, default=200,
                         help="MCTS simulations per move. Default 200.")
     parser.add_argument("--c-puct", type=float, default=1.5)
-    parser.add_argument("--fpu-reduction", type=float, default=None,
-                        help="First Play Urgency penalty for untried moves, "
-                             "e.g. 0.25. Default: off (untried moves count as Q=0).")
+    parser.add_argument("--fpu-reduction", type=_fpu_value, default=DEFAULT_FPU_REDUCTION,
+                        help="First Play Urgency penalty for untried moves. "
+                             f"Default {DEFAULT_FPU_REDUCTION}; 'none' turns it off "
+                             "(untried moves count as Q=0).")
     parser.add_argument("--move-limit", type=int, default=512)
     parser.add_argument("--temperature", type=float, default=0.1,
                         help="Move sampling temperature. Default 0.1 (near-greedy).")

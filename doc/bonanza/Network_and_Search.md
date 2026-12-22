@@ -302,9 +302,15 @@ wastes simulations trying all of them. With `fpu_reduction = r`:
 Q_untried = V(s) − r · √(Σ of P(s, b) over moves b already tried)
 ```
 
-`V(s)` is the current value estimate of the position itself. Leave the
-setting out (or `null`) for the paper's behaviour; 0.2–0.35 is a common
-range.
+`V(s)` is the current value estimate of the position itself; 0.2–0.35 is a
+common range. **Matches use 0.25 by default**: with the v2 network at 200
+simulations per move, it plays about 300 Elo stronger than without the
+penalty. Turn it off with `match.py --fpu-reduction none` or
+`run_match(..., fpu_reduction=None)`. The `MCTS` class itself keeps the
+paper's behaviour (`None`) unless you pass a value.
+
+Matches recorded before release 0.0.1, such as v2 against v1 (208–0), were
+played without it.
 
 ---
 

@@ -6,6 +6,7 @@ Coverage:
     can be loaded into one match without any size flags.
   - Explicit size flags still override detection, and a wrong override
     fails loudly instead of silently loading the wrong network.
+  - --fpu-reduction defaults to 0.25 and can be turned off.
   - The loaded networks can actually play a (tiny) match against each
     other through run_match.
 """
@@ -22,6 +23,7 @@ _REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")
 sys.path.insert(0, os.path.join(_REPO_ROOT, "scripts", "bonanza"))
 
 from make_random_checkpoint import make_random_checkpoint  # noqa: E402
+import match  # noqa: E402
 from match import _load_network  # noqa: E402
 
 from shogi_dojo.bonanza.evaluation import run_match  # noqa: E402
@@ -78,3 +80,26 @@ class TestLoadNetwork:
             num_games=2, num_simulations=2, move_limit=6,
         )
         assert result.total_games == 2
+
+
+class TestFpuReductionFlag:
+    @pytest.mark.parametrize("flags, expected", [
+        ([], 0.25),
+        (["--fpu-reduction", "0.4"], 0.4),
+        (["--fpu-reduction", "none"], None),
+    ])
+    def test_value_reaches_run_match(self, two_checkpoints, monkeypatch, flags, expected):
+        small, larger = two_checkpoints
+        seen = []
+
+        def spy(*args, **kwargs):
+            seen.append(kwargs["fpu_reduction"])
+            return run_match(*args, **kwargs)
+
+        monkeypatch.setattr(match, "run_match", spy)
+        monkeypatch.setattr(sys, "argv", [
+            "match.py", "--network-a", small, "--network-b", larger,
+            "--num-games", "2", "--num-simulations", "1", "--move-limit", "2", *flags,
+        ])
+        match.main()
+        assert seen == [expected]
