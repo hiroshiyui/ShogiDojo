@@ -5,6 +5,10 @@ learning from professional Shogi game records (kifu). This document
 covers the historical context, the learning formulation, and how the
 approach fits into ShogiDojo's three-paradigm survey.
 
+> **Bonanza is our preferred paradigm.** The group focuses its work on
+> playing strength here. See the [README](../../README.md) for how the
+> three paradigms relate.
+
 See also:
 
 - [`doc/nnue/NNUE_Reference.md`](../nnue/NNUE_Reference.md) — the NNUE

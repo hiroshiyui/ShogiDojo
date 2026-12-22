@@ -6,9 +6,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Shogi Dojo is the repository for the Computer Shogi Studies Research Group. It surveys three complementary Shogi-AI paradigms side by side:
 
-- **NNUE (HalfKAv2)** — sparse, incrementally-updatable evaluation (~5M params) for alpha-beta search. The primary pipeline: PyTorch trainer + Rust `gensfen` data generator.
+- **Bonanza-method (our preferred paradigm)** — supervised policy + value training from professional kifu records. Reuses the AlphaZero network architecture; simplest of the three pipelines. Can warm-start AlphaZero self-play.
+- **NNUE (HalfKAv2)** — sparse, incrementally-updatable evaluation (~5M params) for alpha-beta search. PyTorch trainer + Rust `gensfen` data generator.
 - **AlphaZero-style** — ResNet policy/value network (~336K params, survey-sized) + PUCT MCTS + self-play. Educational research survey.
-- **Bonanza-method** — supervised policy + value training from professional kifu records. Reuses the AlphaZero network architecture; simplest of the three pipelines. Can warm-start AlphaZero self-play.
+
+Bonanza is the group's preferred paradigm. When a request does not name a paradigm, assume Bonanza, and prioritize improvements to it.
 
 The team is junior in computer Shogi — code and comments should be thorough and beginner-friendly.
 

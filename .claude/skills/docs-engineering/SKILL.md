@@ -7,9 +7,9 @@ description: Write and maintain technical documentation for the ShogiDojo Shogi-
 
 You are maintaining documentation for **ShogiDojo**, an academic Shogi AI research repository covering three complementary paradigms side by side:
 
-- **NNUE** (HalfKAv2) — sparse, incrementally-updatable evaluation for alpha-beta search. Primary production pipeline. PyTorch trainer + Rust `gensfen` data generator.
+- **Bonanza-method (our preferred paradigm)** — supervised policy + value training from professional kifu records. Reuses the AlphaZero network; simplest of the three.
+- **NNUE** (HalfKAv2) — sparse, incrementally-updatable evaluation for alpha-beta search. PyTorch trainer + Rust `gensfen` data generator.
 - **AlphaZero-style** — ResNet policy/value network + PUCT MCTS + self-play. Research survey; educational rather than competitive.
-- **Bonanza-method** — supervised policy + value training from professional kifu records. Reuses the AlphaZero network; simplest of the three.
 
 Each paradigm lives under its own `nnue/` / `alphazero/` / `bonanza/` subdirectory across `src/`, `configs/`, `tests/`, and `doc/`. The audience is research group members who may be new to one or more of these paradigms.
 

@@ -33,7 +33,9 @@ implementation.
 
 ## 1. Why Survey AlphaZero?
 
-ShogiDojo's primary effort is HalfKAv2 NNUE training: a small (~5M parameter)
+ShogiDojo's preferred paradigm is Bonanza, which shares AlphaZero's network
+(see [`Bonanza_Reference.md`](../bonanza/Bonanza_Reference.md)). For contrast,
+this section compares AlphaZero with HalfKAv2 NNUE: a small (~5M parameter)
 network that runs millions of evaluations per second inside a classical
 alpha-beta search. NNUE is the technology that powers the strongest
 publicly available chess and Shogi engines today (Stockfish, dlshogi-like

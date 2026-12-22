@@ -2,9 +2,11 @@
 
 Academic research resources for studying neural-network evaluation in Shogi (Japanese Chess), surveying three complementary paradigms side by side:
 
-- **NNUE (HalfKAv2)** — a sparse, incrementally-updatable evaluation network (~5M params) designed for real-time alpha-beta search. The primary production pipeline: generate self-play data with a Rust tool, train with PyTorch, export quantized weights for engine integration.
+- **Bonanza-method (our preferred paradigm)** — supervised policy + value training from professional Shogi game records (kifu). The simplest of the three (no MCTS, no self-play, just a dataset and a training loop). Reuses the AlphaZero network architecture and can warm-start AlphaZero self-play.
+- **NNUE (HalfKAv2)** — a sparse, incrementally-updatable evaluation network (~5M params) designed for real-time alpha-beta search. Its pipeline: generate self-play data with a Rust tool, train with PyTorch, export quantized weights for engine integration.
 - **AlphaZero-style** — a deep residual policy/value network (~336K params, survey-sized) trained purely from self-play via PUCT MCTS. An educational reference implementation; not a competitive engine.
-- **Bonanza-method** — supervised policy + value training from professional Shogi game records (kifu). The simplest of the three (no MCTS, no self-play, just a dataset and a training loop). Reuses the AlphaZero network architecture and can warm-start AlphaZero self-play.
+
+**Bonanza is the group's preferred paradigm**: it is where we focus our work on playing strength. NNUE and AlphaZero stay in the repository for study and comparison, and AlphaZero self-play can continue from a Bonanza checkpoint. New members should start with the [Bonanza reference](doc/bonanza/Bonanza_Reference.md).
 
 Each paradigm lives under its own subdirectory across `src/`, `configs/`, `scripts/`, `tests/`, and `doc/`. Top-level entry points are paradigm-prefixed: `train_nnue.py`, `train_alphazero.py`, `train_bonanza.py`.
 

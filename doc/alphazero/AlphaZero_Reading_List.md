@@ -143,7 +143,7 @@ ShogiDojo's current survey but important to know exists.
 > WCSC28 (2018). (In Japanese; widely discussed in English on the
 > Stockfish / computer chess forums.)
 
-The NNUE architecture that ShogiDojo's primary pipeline implements.
+The NNUE architecture that ShogiDojo's NNUE pipeline implements.
 Originally published in Japanese for the World Computer Shogi
 Championship.
 
