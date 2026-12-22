@@ -19,6 +19,7 @@ Coverage goals:
 
 from __future__ import annotations
 
+import pytest
 import shogi
 
 from shogi_dojo.alphazero.network import AlphaZeroNetwork
@@ -31,6 +32,7 @@ from shogi_dojo.alphazero.rules import (
     legal_moves_fn,
     make_evaluate_fn,
     move_to_shogi_move,
+    position_history,
     shogi_move_to_move,
 )
 from shogi_dojo.nnue.constants import (
@@ -276,6 +278,78 @@ class TestIsTerminalFn:
         board = shogi.Board()
         is_term, val = is_terminal_fn(board, move_limit=500)
         assert not is_term
+
+
+class TestRepetition:
+    """Fourfold repetition, including perpetual check."""
+
+    @staticmethod
+    def _play(sfen: str, cycle: list[str], times: int, use_push: bool = False):
+        """Repeat ``cycle`` and return the board after every move."""
+        board = shogi.Board(sfen)
+        boards = []
+        for usi in cycle * times:
+            move = shogi.Move.from_usi(usi)
+            assert board.is_legal(move)
+            if use_push:
+                board.push(move)
+            else:
+                board = apply_fn(board, move)
+            boards.append(board)
+        return boards
+
+    ROOKS = ["2h3h", "8b7b", "3h2h", "7b8b"]   # both rooks step out and back
+
+    @pytest.mark.parametrize("use_push", [False, True])
+    def test_fourth_occurrence_is_a_draw(self, use_push):
+        # The start position is occurrence 1; each cycle adds one more.
+        boards = self._play(shogi.STARTING_SFEN, self.ROOKS, 2, use_push)
+        assert is_terminal_fn(boards[-1]) == (False, None)
+        boards = self._play(shogi.STARTING_SFEN, self.ROOKS, 3, use_push)
+        assert is_terminal_fn(boards[-1]) == (True, 0.0)
+
+    def test_not_terminal_before_the_fourth_occurrence(self):
+        boards = self._play(shogi.STARTING_SFEN, self.ROOKS, 3)
+        assert all(is_terminal_fn(b) == (False, None) for b in boards[:-1])
+
+    def test_perpetual_checker_to_move_loses(self):
+        # Black's rook chases the king between files 1 and 2, giving check
+        # with every move. Black is to move at the fourth occurrence.
+        boards = self._play("8k/9/9/9/9/9/9/9/K6R1 b - 1",
+                            ["2i1i", "1a2a", "1i2i", "2a1a"], 3)
+        assert boards[-1].turn == shogi.BLACK
+        assert is_terminal_fn(boards[-1]) == (True, -1.0)
+
+    def test_side_escaping_perpetual_check_wins(self):
+        # Same chase, but the repeated position has White to move.
+        boards = self._play("8k/9/9/9/9/9/9/9/K7R w - 1",
+                            ["1a2a", "1i2i", "2a1a", "2i1i"], 3)
+        assert boards[-1].turn == shogi.WHITE
+        assert is_terminal_fn(boards[-1]) == (True, 1.0)
+
+    def test_one_quiet_move_in_the_cycle_makes_it_a_draw(self):
+        # The rook checks on file 1, but its step to file 3 is quiet.
+        boards = self._play("8k/9/9/9/9/9/9/9/K5R2 b - 1",
+                            ["3i1i", "1a2a", "1i3i", "2a1a"], 3)
+        assert is_terminal_fn(boards[-1]) == (True, 0.0)
+
+    def test_history_leaves_the_board_unchanged(self):
+        # Includes captures, a promotion and a drop, which are the hard
+        # cases for rewinding.
+        board = shogi.Board()
+        for usi in ["7g7f", "3c3d", "8h2b+", "3a2b", "B*5e", "B*3c"]:
+            board.push_usi(usi)
+        before = (board.sfen(), board.zobrist_hash(), list(board.move_stack))
+        history = position_history(board)
+        assert (board.sfen(), board.zobrist_hash(), list(board.move_stack)) == before
+        assert len(history) == 7
+        assert history[-1][0] == shogi.Board(board.sfen()).zobrist_hash()
+
+    def test_apply_fn_and_push_give_the_same_history(self):
+        moves = ["7g7f", "3c3d", "8h2b+", "3a2b", "B*5e", "B*3c"]
+        applied = self._play(shogi.STARTING_SFEN, moves, 1)[-1]
+        pushed = self._play(shogi.STARTING_SFEN, moves, 1, use_push=True)[-1]
+        assert position_history(applied) == position_history(pushed)
 
 
 # ---------------------------------------------------------------------------

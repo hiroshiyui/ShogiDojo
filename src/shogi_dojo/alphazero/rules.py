@@ -223,14 +223,88 @@ def legal_moves_fn(board: shogi.Board) -> list[shogi.Move]:
     return list(moves)   # a fresh list, so callers may modify it
 
 
+# One entry per position of a game: (position hash, is the side to move in
+# check?). The hash covers the pieces, the hands and the side to move, which
+# is exactly what must match for a repetition; it ignores the move number.
+PositionHistory = tuple[tuple[int, bool], ...]
+
+# Name of the attribute that :func:`apply_fn` sets on the boards it creates.
+_HISTORY_ATTR = "_shogi_dojo_earlier_history"
+
+
+def position_history(board: shogi.Board) -> PositionHistory:
+    """List every position of the game up to ``board``, oldest first.
+
+    A board knows the moves pushed onto it (``board.move_stack``) but not
+    what happened before it was created. :func:`apply_fn` creates a new
+    board for every move, so it attaches the earlier positions as an
+    extra attribute. We join the two parts here, which also makes the
+    result correct for boards that were changed with ``push`` / ``pop``.
+
+    The board is rewound and replayed along the way, and is back in its
+    original state on return.
+    """
+    pushed: list[tuple[int, bool]] = []
+    moves: list[shogi.Move] = []
+    while board.move_stack:
+        pushed.append((board.zobrist_hash(), board.is_check()))
+        moves.append(board.pop())
+    # The board is now as it was created. Its own position is already the
+    # last entry of the attached history, if there is one.
+    earlier = getattr(board, _HISTORY_ATTR, None)
+    if earlier is None:
+        earlier = ((board.zobrist_hash(), board.is_check()),)
+    for move in reversed(moves):
+        board.push(move)
+    return earlier + tuple(reversed(pushed))
+
+
+def repetition_outcome(history: PositionHistory) -> Optional[float]:
+    """Apply the fourfold-repetition rule to the last position.
+
+    When a position occurs for the fourth time, the game ends:
+
+    - Normally it is a draw (sennichite, 千日手).
+    - If one side gave check with *every* move since the first of the
+      four occurrences, that side loses (perpetual check, 連続王手の千日手).
+
+    Returns:
+        ``None`` if the position has not occurred four times. Otherwise
+        the result for the side to move: ``0.0`` for a draw, ``+1.0`` if
+        the opponent gave perpetual check, ``-1.0`` if the side to move
+        did.
+    """
+    current_hash = history[-1][0]
+    occurrences = [i for i, (h, _) in enumerate(history) if h == current_hash]
+    if len(occurrences) < 4:
+        return None
+
+    # Every position after the first of the four occurrences, newest first.
+    # The side to move alternates, so even indices are the positions where
+    # the current side to move was to play, odd ones where the opponent was.
+    in_check = [check for _, check in reversed(history[occurrences[-4] + 1:])]
+    opponent_always_checked = all(in_check[0::2])
+    we_always_checked = all(in_check[1::2])
+    if opponent_always_checked and not we_always_checked:
+        return 1.0
+    if we_always_checked and not opponent_always_checked:
+        return -1.0
+    return 0.0
+
+
 def apply_fn(board: shogi.Board, move: shogi.Move) -> shogi.Board:
     """Return a new board with ``move`` applied. Does not mutate input.
 
     python-shogi does not expose a ``.copy()`` method, so we round-trip
     through SFEN. This is ~1–2 μs per call at didactic scale, which is
     negligible compared to a ~10 ms network evaluation.
+
+    SFEN describes a single position, not how the game got there. We
+    therefore carry the earlier positions over separately; without them
+    :func:`is_terminal_fn` could never see a repetition.
     """
     new_board = shogi.Board(board.sfen())
+    setattr(new_board, _HISTORY_ATTR, position_history(board))
     new_board.push(move)
     return new_board
 
@@ -252,15 +326,13 @@ def is_terminal_fn(
     - ``-1.0`` — the side-to-move has lost (checkmate, stalemate). In
       Shogi, stalemate counts as a loss for the stalemated side, not a
       draw as in chess.
-    - ``0.0``  — draw. We treat all fourfold-repetitions (sennichite)
-      as draws. Standard Shogi rules make perpetual check by the
-      *attacker* a loss for the attacker, but python-shogi does not
-      tag that, and distinguishing it is out of scope for a research
-      survey.
-    - ``+1.0`` — win for the side-to-move. In practice this branch is
-      unreachable here: a win is only finalized when the *opponent*
-      gets checkmated on their turn, which flips whose STM we are
-      looking at.
+      It is also the result if the side-to-move caused a fourfold
+      repetition by perpetual check.
+    - ``0.0``  — draw: an ordinary fourfold repetition (sennichite), or
+      the move limit.
+    - ``+1.0`` — win for the side-to-move. This happens only when the
+      *opponent* caused a fourfold repetition by perpetual check, which
+      loses the game. See :func:`repetition_outcome`.
 
     Args:
         board: The position to check.
@@ -271,9 +343,12 @@ def is_terminal_fn(
         ``(is_terminal, value)``. When ``is_terminal`` is ``False``,
         ``value`` is ``None``.
     """
-    # Fourfold repetition: sennichite → draw for our purposes.
-    if board.is_fourfold_repetition():
-        return True, 0.0
+    # Fourfold repetition: a draw, or a loss for a perpetual checker.
+    # (``board.is_fourfold_repetition()`` only knows moves pushed onto
+    # this very board object, so it misses boards made by apply_fn.)
+    repetition = repetition_outcome(position_history(board))
+    if repetition is not None:
+        return True, repetition
     # Checkmate or stalemate: STM loses.
     if board.is_checkmate() or board.is_stalemate():
         return True, -1.0

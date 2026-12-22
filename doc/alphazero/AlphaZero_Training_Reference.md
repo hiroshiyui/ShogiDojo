@@ -662,7 +662,13 @@ positions indefinitely if both sides see them as drawish.
 
 **Fix**: Enforce a hard ply limit (e.g. 512) and treat any game
 exceeding it as a draw. Implement repetition detection per Shogi
-rules.
+rules. In this repo, `rules.py` ends the game at the fourth occurrence
+of a position: a draw, unless one side gave check with every move of
+the cycle (perpetual check), in which case that side loses.
+
+**Pitfall**: Repetition depends on the whole game, not only the current
+position. If you copy a board through SFEN, carry the earlier positions
+over too, as `apply_fn` does; otherwise repetitions are never detected.
 
 ---
 

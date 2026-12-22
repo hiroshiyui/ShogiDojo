@@ -21,6 +21,7 @@ import pytest
 
 from shogi_dojo.alphazero.evaluation import MatchResult, run_match
 from shogi_dojo.alphazero.network import AlphaZeroNetwork
+from shogi_dojo.nnue.constants import BLACK, WHITE
 
 
 # ---------------------------------------------------------------------------
@@ -184,3 +185,18 @@ class TestFpuReductionPlumbing:
                 cfg["self_play"]["fpu_reduction"] = value
             trainer_module.AlphaZeroTrainer(cfg).train()
         assert seen == [None, 0.25]
+
+
+class TestTerminalValueToWinner:
+    @pytest.mark.parametrize("value, winner", [(-1.0, WHITE), (0.0, None), (1.0, BLACK)])
+    def test_winner_for_each_outcome(self, monkeypatch, value, winner):
+        # Black is to move at the start, so +1 (White gave perpetual check)
+        # means Black wins and -1 means White wins.
+        from shogi_dojo.alphazero import evaluation
+
+        monkeypatch.setattr(
+            evaluation, "is_terminal_fn", lambda board, move_limit: (True, value),
+        )
+        assert evaluation._play_one_game(
+            None, None, num_simulations=1, move_limit=4, rng=None,
+        ) == winner

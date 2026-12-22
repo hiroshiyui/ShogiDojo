@@ -131,10 +131,13 @@ def _play_one_game(
         is_term, terminal_value = is_terminal_here(board)
         if is_term:
             # Determine winner. terminal_value is from the STM-at-terminal's
-            # perspective: -1 means STM lost (someone else won), 0 means draw.
+            # perspective: -1 means STM lost, 0 means draw, and +1 means STM
+            # won because the opponent gave perpetual check.
             if terminal_value == 0.0 or terminal_value is None:
                 return None
             terminal_stm = BLACK if board.turn == shogi.BLACK else WHITE
+            if terminal_value > 0:
+                return terminal_stm
             # STM lost → the other side won.
             return WHITE if terminal_stm == BLACK else BLACK
 
