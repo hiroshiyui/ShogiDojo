@@ -272,6 +272,22 @@ search budget grows. The two main variants are constant `c_puct`
 (simpler) and `c_puct(N) = c_init + log((1 + N + c_base) / c_base)`
 (LC0, KataGo).
 
+#### `fpu_reduction` — First Play Urgency
+
+What `Q` should a move have before it is ever tried? The paper says 0
+("probably a draw"). In a losing position, where every tried move has
+`Q ≈ -0.8`, that makes each untried move look excellent, and the search
+wastes simulations trying all of them. With `fpu_reduction = r`:
+
+```
+Q_untried = V(s) − r · √(Σ of P(s, b) over moves b already tried)
+```
+
+`V(s)` is the current value estimate of the position itself. Leave the
+setting out (or `null`) for the paper's behaviour; 0.2–0.35 is a common
+range. With Dirichlet noise, the penalty is 0 at the root so that it
+does not cancel the exploration the noise adds.
+
 #### Dirichlet noise — `(α, ε)`
 
 Added to the root's prior at every self-play move to force exploration.

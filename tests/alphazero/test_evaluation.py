@@ -144,3 +144,43 @@ class TestRunMatchIntegration:
         )
         assert result.games_a_as_black == 2
         assert result.games_b_as_black == 2
+
+
+class TestFpuReductionPlumbing:
+    """``fpu_reduction`` must reach the search from every entry point."""
+
+    def test_run_match_and_play_game_pass_it_to_mcts(self, monkeypatch):
+        from shogi_dojo.alphazero import mcts, self_play
+
+        seen = []
+        original = mcts.MCTS.__init__
+
+        def spy(self, *args, **kwargs):
+            original(self, *args, **kwargs)
+            seen.append(self.fpu_reduction)
+
+        monkeypatch.setattr(mcts.MCTS, "__init__", spy)
+        net = _tiny_network()
+        run_match(net, net, num_games=2, num_simulations=1, move_limit=2,
+                  fpu_reduction=0.25)
+        self_play.play_game(net, num_simulations=1, move_limit=2, fpu_reduction=0.3)
+        assert seen == [0.25, 0.25, 0.3]
+
+    def test_trainer_reads_it_from_config(self, monkeypatch, tmp_path):
+        from shogi_dojo.alphazero import trainer as trainer_module
+        from tests.alphazero.test_trainer import _tiny_config
+
+        seen = []
+
+        def fake_play_game(**kwargs):
+            seen.append(kwargs["fpu_reduction"])
+            return []
+
+        monkeypatch.setattr(trainer_module, "play_game", fake_play_game)
+        for value in (None, 0.25):
+            cfg = _tiny_config(str(tmp_path))
+            cfg["training"]["iterations"] = 1
+            if value is not None:   # None: key absent, as in older configs
+                cfg["self_play"]["fpu_reduction"] = value
+            trainer_module.AlphaZeroTrainer(cfg).train()
+        assert seen == [None, 0.25]

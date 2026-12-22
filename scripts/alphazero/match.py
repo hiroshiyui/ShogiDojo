@@ -76,6 +76,9 @@ def main() -> None:
     parser.add_argument("--num-simulations", type=int, default=200,
                         help="MCTS simulations per move. Default 200.")
     parser.add_argument("--c-puct", type=float, default=1.5)
+    parser.add_argument("--fpu-reduction", type=float, default=None,
+                        help="First Play Urgency penalty for untried moves, "
+                             "e.g. 0.25. Default: off (untried moves count as Q=0).")
     parser.add_argument("--move-limit", type=int, default=512)
     parser.add_argument("--temperature", type=float, default=0.1,
                         help="Move sampling temperature. Default 0.1 (near-greedy).")
@@ -117,6 +120,7 @@ def main() -> None:
         num_games=args.num_games,
         num_simulations=args.num_simulations,
         c_puct=args.c_puct,
+        fpu_reduction=args.fpu_reduction,
         move_limit=args.move_limit,
         temperature=args.temperature,
         device=args.device,

@@ -61,7 +61,8 @@ class AlphaZeroTrainer:
     - ``model``: ``num_blocks``, ``num_filters``, ``value_head_hidden``
     - ``self_play``: ``games_per_iteration``, ``num_simulations``,
       ``c_puct``, ``dirichlet_alpha``, ``dirichlet_epsilon``,
-      ``temperature_threshold``, ``move_limit``
+      ``temperature_threshold``, ``move_limit``, and optionally
+      ``fpu_reduction``
     - ``training``: ``iterations``, ``steps_per_iteration``,
       ``batch_size``, ``lr``, ``weight_decay``, ``checkpoint_dir``,
       ``save_every``
@@ -144,6 +145,8 @@ class AlphaZeroTrainer:
                     dirichlet_epsilon=self.sp_cfg["dirichlet_epsilon"],
                     temperature_threshold=self.sp_cfg["temperature_threshold"],
                     move_limit=self.sp_cfg["move_limit"],
+                    # Optional, so configs written before it still work.
+                    fpu_reduction=self.sp_cfg.get("fpu_reduction"),
                     device=self.device,
                     rng=rng,
                 )

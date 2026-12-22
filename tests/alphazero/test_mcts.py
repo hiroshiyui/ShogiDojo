@@ -13,6 +13,8 @@ answers.
 Coverage goals:
   - PUCT formula math on an isolated Edge gives the expected score.
   - select_child picks the edge with the highest PUCT score.
+  - The first visit to a new node follows the prior, not list order.
+  - First Play Urgency scores untried moves relative to the position.
   - apply_dirichlet_noise mixes noise in with the right weight and
     leaves ~1-sum priors.
   - One MCTS simulation on a terminal root does nothing.
@@ -38,6 +40,7 @@ from shogi_dojo.alphazero.mcts import (
     Edge,
     Node,
     apply_dirichlet_noise,
+    first_play_value,
     policy_target,
     puct_score,
     sample_move,
@@ -237,6 +240,75 @@ class TestSelectChild:
     def test_raises_on_empty_node(self):
         with pytest.raises(RuntimeError, match="no edges"):
             select_child(Node(state="s"), c_puct=1.0)
+
+    def test_first_visit_follows_prior_not_move_order(self):
+        # Regression test: with a plain √ΣN the exploration term is 0
+        # before any visit, all moves tie, and the first-listed one wins.
+        node = Node(state="s")
+        node.edges["listed_first"] = Edge(prior=0.1)
+        node.edges["preferred"] = Edge(prior=0.9)
+        for fpu in (None, 0.25):
+            move, _ = select_child(node, c_puct=1.0, fpu_reduction=fpu)
+            assert move == "preferred"
+
+
+class TestFirstPlayUrgency:
+    def _losing_node(self) -> Node:
+        """A lost position: the one tried move has Q = -0.8."""
+        node = Node(state="s", value_estimate=-0.8)
+        node.edges["tried"] = Edge(prior=0.81, visit_count=9, total_value=-7.2)
+        node.edges["untried"] = Edge(prior=0.01)
+        return node
+
+    def test_value_is_position_value_minus_penalty(self):
+        # V = (-0.8 - 7.2) / (1 + 9) = -0.8; penalty = 0.5 · √0.81 = 0.45.
+        assert first_play_value(self._losing_node(), 0.5) == pytest.approx(-1.25)
+
+    def test_no_penalty_before_any_visit(self):
+        node = Node(state="s", value_estimate=0.3)
+        node.edges["a"] = Edge(prior=1.0)
+        assert first_play_value(node, 0.5) == pytest.approx(0.3)
+
+    def test_puct_uses_unvisited_q_only_for_unvisited_edges(self):
+        tried = Edge(prior=0.0, visit_count=2, total_value=1.0)
+        assert puct_score(tried, 4, 1.0, unvisited_q=-0.7) == pytest.approx(0.5)
+        assert puct_score(Edge(prior=0.0), 4, 1.0, unvisited_q=-0.7) == pytest.approx(-0.7)
+
+    def test_unlikely_move_no_longer_looks_like_a_draw_when_losing(self):
+        node = self._losing_node()
+        assert select_child(node, c_puct=1.0)[0] == "untried"
+        assert select_child(node, c_puct=1.0, fpu_reduction=0.25)[0] == "tried"
+
+    def test_search_records_value_estimate(self):
+        mcts = MCTS(
+            evaluate_fn=make_toy_evaluator(value_by_state={ToyState(("root",)): 0.4}),
+            legal_moves_fn=toy_legal_moves,
+            apply_fn=toy_apply,
+            is_terminal_fn=toy_is_terminal,
+            fpu_reduction=0.25,
+        )
+        root = mcts.search(ToyState(("root",)), num_simulations=50)
+        assert root.value_estimate == pytest.approx(0.4)
+        assert root.total_visits == 50
+
+    @pytest.mark.parametrize("noise_alpha, expected_root_fpu", [(None, 0.25), (0.3, 0.0)])
+    def test_root_penalty_is_dropped_only_with_noise(
+        self, monkeypatch, noise_alpha, expected_root_fpu,
+    ):
+        seen: dict[ToyState, set] = {}
+
+        def spy(node, c_puct, fpu_reduction=None):
+            seen.setdefault(node.state, set()).add(fpu_reduction)
+            return select_child(node, c_puct, fpu_reduction)
+
+        monkeypatch.setattr("shogi_dojo.alphazero.mcts.select_child", spy)
+        make_toy_mcts(fpu_reduction=0.25).search(
+            ToyState(("root",)), num_simulations=20,
+            dirichlet_alpha=noise_alpha, dirichlet_epsilon=0.25,
+            rng=np.random.default_rng(0),
+        )
+        assert seen.pop(ToyState(("root",))) == {expected_root_fpu}
+        assert seen and all(v == {0.25} for v in seen.values())
 
 
 # ---------------------------------------------------------------------------

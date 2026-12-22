@@ -384,6 +384,15 @@ U(s, a) = Q(s, a) + c_puct · P(s, a) · √(Σ_b N(s, b)) / (1 + N(s, a))
   - The `c_puct` constant trades exploration vs exploitation
     (~1.0 to ~4.0 in practice).
 
+Two details matter in practice, and our `mcts.py` handles both:
+
+- **First visit to a node.** Before any move has been tried, `ΣN = 0`
+  and the explore term vanishes, so the prior would be ignored. We use
+  `√max(1, ΣN)`, which makes the first pick the policy's favourite move.
+- **`Q` of a move never tried.** The paper uses 0. The optional
+  `fpu_reduction` setting ("First Play Urgency") bases it on the value
+  of the position instead; see `AlphaZero_Training_Reference.md` §4.
+
 Compared to alpha-beta search, PUCT MCTS is **best-first**: it spends
 visits where the network and prior history say they are likely to matter,
 not on every branch up to a fixed depth.

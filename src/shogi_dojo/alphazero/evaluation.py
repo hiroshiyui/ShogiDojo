@@ -159,6 +159,7 @@ def run_match(
     c_puct: float = 1.5,
     move_limit: int = DEFAULT_MOVE_LIMIT,
     temperature: float = 0.1,
+    fpu_reduction: float | None = None,
     device: torch.device | str = "cpu",
     rng: Optional[np.random.Generator] = None,
 ) -> MatchResult:
@@ -178,6 +179,9 @@ def run_match(
         move_limit: Ply cap per game.
         temperature: Near-zero for sharp play, 1.0 for diverse play.
             0.1 is a reasonable default for evaluation matches.
+        fpu_reduction: First Play Urgency penalty, or ``None`` to score
+            untried moves as ``Q = 0``. See
+            :func:`~shogi_dojo.alphazero.mcts.first_play_value`.
         device: Inference device.
         rng: Optional NumPy RNG for reproducibility.
 
@@ -196,6 +200,7 @@ def run_match(
         apply_fn=apply_fn,
         is_terminal_fn=lambda b: is_terminal_fn(b, move_limit=move_limit),
         c_puct=c_puct,
+        fpu_reduction=fpu_reduction,
     )
     mcts_b = MCTS(
         evaluate_fn=eval_b,
@@ -203,6 +208,7 @@ def run_match(
         apply_fn=apply_fn,
         is_terminal_fn=lambda b: is_terminal_fn(b, move_limit=move_limit),
         c_puct=c_puct,
+        fpu_reduction=fpu_reduction,
     )
 
     # Round num_games up to even so pairs are balanced.

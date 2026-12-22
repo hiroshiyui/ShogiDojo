@@ -177,6 +177,7 @@ def play_game(
     dirichlet_epsilon: float = 0.25,
     temperature_threshold: int = 30,
     move_limit: int = DEFAULT_MOVE_LIMIT,
+    fpu_reduction: float | None = None,
     starting_board: Optional[shogi.Board] = None,
     device: torch.device | str = "cpu",
     rng: Optional[np.random.Generator] = None,
@@ -211,6 +212,9 @@ def play_game(
         temperature_threshold: Play proportionally until this move
             number, then greedily.
         move_limit: Ply cap. Games past this are treated as draws.
+        fpu_reduction: First Play Urgency penalty, or ``None`` to score
+            untried moves as ``Q = 0``. See
+            :func:`~shogi_dojo.alphazero.mcts.first_play_value`.
         starting_board: Optional non-default starting position
             (defaults to the standard Shogi starting SFEN).
         device: Inference device.
@@ -235,6 +239,7 @@ def play_game(
         apply_fn=apply_fn,
         is_terminal_fn=is_terminal_here,
         c_puct=c_puct,
+        fpu_reduction=fpu_reduction,
     )
 
     # Record per-position tensors and STMs; z will be backfilled after

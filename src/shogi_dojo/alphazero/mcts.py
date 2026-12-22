@@ -36,6 +36,12 @@ Design choices for this implementation:
   argument (default ``1.5``). Some open-source projects (LCZero,
   KataGo) use a log-scaling variant; we note that in the docstring but
   keep the simpler form here.
+
+- **Optional First Play Urgency (FPU).** The paper scores a move that
+  has never been tried as ``Q = 0`` ("probably a draw"). Setting
+  ``fpu_reduction`` instead scores it slightly below the current value
+  of the position, as LCZero and KataGo do. See
+  :func:`first_play_value`.
 """
 
 from __future__ import annotations
@@ -117,9 +123,9 @@ class Edge:
         """Mean value ``Q(s, a) = W / N``, or 0 if the edge is unvisited.
 
         The "0 for unvisited" convention is the AlphaZero paper's choice
-        (technically undefined and sometimes replaced with an FPU —
-        "First Play Urgency" — estimate in sophisticated engines). For
-        the survey we use the simple form.
+        (the mean of zero values is technically undefined). During
+        selection it can be replaced by a "First Play Urgency" estimate;
+        see :func:`first_play_value`.
         """
         if self.visit_count == 0:
             return 0.0
@@ -144,12 +150,16 @@ class Node:
         is_terminal: True if the game ends at this node.
         terminal_value: If terminal, the value from the node's STM
             perspective. ``None`` otherwise.
+        value_estimate: The network's value for this position, from the
+            node's STM perspective. Set at expansion; used by
+            :func:`first_play_value`.
     """
 
     state: State
     edges: dict[MoveType, Edge] = field(default_factory=dict)
     is_terminal: bool = False
     terminal_value: Optional[float] = None
+    value_estimate: float = 0.0
 
     @property
     def total_visits(self) -> int:
@@ -170,26 +180,81 @@ class Node:
 # ============================================================================
 
 
-def puct_score(edge: Edge, parent_total_visits: int, c_puct: float) -> float:
+def first_play_value(node: Node, fpu_reduction: float) -> float:
+    """Estimate ``Q`` for the moves at ``node`` that were never tried.
+
+    This is "First Play Urgency" (FPU). Assuming ``Q = 0`` for untried
+    moves goes wrong whenever the position is not balanced. Say we are
+    losing and every tried move has ``Q ≈ -0.8``: each untried move
+    then looks like an instant draw, so the search wastes simulations
+    trying all of them, however unlikely the policy says they are.
+
+    Instead we assume an untried move is about as good as the position
+    itself, minus a small penalty:
+
+    .. math::
+
+        Q_{\\text{untried}} = V(s) - r \\cdot
+            \\sqrt{\\sum_{b\\,\\text{tried}} P(s, b)}
+
+    - ``V(s)`` averages the network's value for this position with all
+      values backed up through it so far.
+    - The penalty grows with the prior mass already tried: once the
+      moves the policy likes have been searched, what is left is
+      probably worse.
+
+    Args:
+        node: An expanded, non-terminal node.
+        fpu_reduction: The penalty strength ``r``. ``0`` means "as good
+            as the position itself".
+
+    Returns:
+        The assumed ``Q``, from the perspective of the side to move at
+        ``node`` (the same perspective as ``Edge.q_value``).
+    """
+    visits = 0
+    total_value = 0.0
+    tried_prior = 0.0
+    for edge in node.edges.values():
+        if edge.visit_count > 0:
+            visits += edge.visit_count
+            total_value += edge.total_value
+            tried_prior += edge.prior
+    # The network's own estimate counts as one extra visit.
+    position_value = (node.value_estimate + total_value) / (1 + visits)
+    return position_value - fpu_reduction * math.sqrt(tried_prior)
+
+
+def puct_score(
+    edge: Edge,
+    parent_total_visits: int,
+    c_puct: float,
+    unvisited_q: float = 0.0,
+) -> float:
     """Compute the PUCT selection score for a single edge.
 
     .. math::
 
         U(s, a) = Q(s, a) + c_{\\text{puct}} \\cdot P(s, a)
-                  \\cdot \\frac{\\sqrt{\\sum_b N(s, b)}}{1 + N(s, a)}
+                  \\cdot \\frac{\\sqrt{\\max(1, \\sum_b N(s, b))}}{1 + N(s, a)}
 
     The first term exploits (prefers moves with good observed value);
     the second term explores (prefers moves with high prior and low
     visit count relative to siblings).
 
+    **Why** ``max(1, ...)``? The first time we choose a move at a newly
+    expanded node, no sibling has been visited, so the plain ``√ΣN`` is
+    0. That would erase the prior: every move would score the same, and
+    the search would try whichever move the generator listed first
+    instead of the one the policy network prefers.
+
     Args:
         edge: The edge to score.
         parent_total_visits: ``Σ_b N(s, b)`` — summed visit count over
-            all sibling edges (including this one). MCTS uses the raw
-            sum, not ``sum + 1``; some implementations add 1 to avoid
-            zero at the root first-expansion, but we keep the literal
-            formula from the paper.
+            all sibling edges (including this one).
         c_puct: Exploration constant. AlphaZero uses ~1.0; LCZero ~1.5.
+        unvisited_q: The ``Q`` to assume if this edge was never visited.
+            Default 0, the paper's choice; see :func:`first_play_value`.
 
     Returns:
         The PUCT score. Higher is better during selection.
@@ -197,14 +262,25 @@ def puct_score(edge: Edge, parent_total_visits: int, c_puct: float) -> float:
     exploration = (
         c_puct
         * edge.prior
-        * math.sqrt(parent_total_visits)
+        * math.sqrt(max(1, parent_total_visits))
         / (1 + edge.visit_count)
     )
-    return edge.q_value + exploration
+    q = edge.q_value if edge.visit_count > 0 else unvisited_q
+    return q + exploration
 
 
-def select_child(node: Node, c_puct: float) -> tuple[MoveType, Edge]:
+def select_child(
+    node: Node,
+    c_puct: float,
+    fpu_reduction: float | None = None,
+) -> tuple[MoveType, Edge]:
     """Pick the child edge with the highest PUCT score.
+
+    Args:
+        node: The expanded node to choose a move at.
+        c_puct: PUCT exploration constant.
+        fpu_reduction: If given, untried moves are scored with
+            :func:`first_play_value`. ``None`` scores them as ``Q = 0``.
 
     Raises:
         RuntimeError: if the node has no edges (terminal or
@@ -217,11 +293,14 @@ def select_child(node: Node, c_puct: float) -> tuple[MoveType, Edge]:
             "(terminal or unexpanded)"
         )
     parent_total = node.total_visits
+    unvisited_q = (
+        0.0 if fpu_reduction is None else first_play_value(node, fpu_reduction)
+    )
     best_move = None
     best_score = -math.inf
     best_edge = None
     for move, edge in node.edges.items():
-        score = puct_score(edge, parent_total, c_puct)
+        score = puct_score(edge, parent_total, c_puct, unvisited_q)
         if score > best_score:
             best_score = score
             best_move = move
@@ -296,6 +375,11 @@ class MCTS:
             the previous mover just won).
         c_puct: PUCT exploration constant. Default 1.5 is reasonable for
             most games; 1.0 is the paper's chess/Shogi choice.
+        fpu_reduction: First Play Urgency penalty for untried moves; see
+            :func:`first_play_value`. ``None`` (default) assumes
+            ``Q = 0`` as in the paper. At a root with Dirichlet noise
+            the penalty is 0, so that it does not cancel the extra
+            exploration the noise is there to create.
     """
 
     def __init__(
@@ -305,12 +389,14 @@ class MCTS:
         apply_fn: ApplyFn,
         is_terminal_fn: IsTerminalFn,
         c_puct: float = 1.5,
+        fpu_reduction: float | None = None,
     ):
         self.evaluate_fn = evaluate_fn
         self.legal_moves_fn = legal_moves_fn
         self.apply_fn = apply_fn
         self.is_terminal_fn = is_terminal_fn
         self.c_puct = c_puct
+        self.fpu_reduction = fpu_reduction
 
     # ---- public entry point ---------------------------------------------
 
@@ -355,11 +441,14 @@ class MCTS:
             return root
 
         self._expand(root)
+        root_fpu = self.fpu_reduction
         if dirichlet_alpha is not None:
+            if root_fpu is not None:
+                root_fpu = 0.0
             apply_dirichlet_noise(root, dirichlet_alpha, dirichlet_epsilon, rng=rng)
 
         for _ in range(num_simulations):
-            self._simulate(root)
+            self._simulate(root, root_fpu)
 
         return root
 
@@ -373,6 +462,7 @@ class MCTS:
         backup.
         """
         prior, value = self.evaluate_fn(node.state)
+        node.value_estimate = value
         # Only create edges for moves the caller considered legal. If
         # ``prior`` accidentally contains illegal moves they are dropped;
         # if it is missing legal moves their prior defaults to 0.0.
@@ -381,20 +471,22 @@ class MCTS:
             node.edges[move] = Edge(prior=float(prior.get(move, 0.0)))
         return value
 
-    def _simulate(self, root: Node) -> None:
+    def _simulate(self, root: Node, root_fpu: float | None = None) -> None:
         """One MCTS simulation: SELECT → EXPAND/EVALUATE → BACKUP.
 
         Walks down from ``root`` via PUCT until it reaches either a
         terminal node or a leaf that has not yet been expanded; expands
         (or reads terminal value); then backs the value up the path
-        flipping sign at every ply.
+        flipping sign at every ply. ``root_fpu`` is the
+        ``fpu_reduction`` to use at the root only.
         """
         node = root
         path: list[tuple[Node, MoveType]] = []
 
         # SELECT: descend until we hit a leaf or terminal.
         while node.is_expanded and not node.is_terminal:
-            move, edge = select_child(node, self.c_puct)
+            fpu = root_fpu if node is root else self.fpu_reduction
+            move, edge = select_child(node, self.c_puct, fpu)
             path.append((node, move))
             if edge.child is None:
                 # First descent through this edge: create the child but
