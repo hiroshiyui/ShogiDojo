@@ -175,6 +175,44 @@ class TestLegalMovesFn:
         # Known fact about the Shogi starting position.
         assert len(legal_moves_fn(shogi.Board())) == 30
 
+    def test_correct_after_board_is_changed_in_place(self):
+        # The cached moves must not be returned for a different position,
+        # even when it is the same Board object.
+        board = shogi.Board()
+        before = legal_moves_fn(board)
+        board.push(before[0])
+        assert legal_moves_fn(board) == [m for m in board.legal_moves]
+        board.pop()
+        assert legal_moves_fn(board) == before
+
+    def test_modifying_the_result_does_not_affect_later_calls(self):
+        board = shogi.Board()
+        legal_moves_fn(board).clear()
+        assert len(legal_moves_fn(board)) == 30
+
+    def test_one_new_node_generates_moves_only_once(self, monkeypatch):
+        # Guards the speed-up: evaluating a position and then listing its
+        # moves (what MCTS does per new node) is one full generation.
+        calls = []
+        original = shogi.LegalMoveGenerator.__iter__
+
+        def counting_iter(self):
+            calls.append("iter")
+            return original(self)
+
+        def counting_len(self):
+            calls.append("len")
+            return sum(1 for _ in original(self))
+
+        monkeypatch.setattr(shogi.LegalMoveGenerator, "__iter__", counting_iter)
+        monkeypatch.setattr(shogi.LegalMoveGenerator, "__len__", counting_len)
+        board = shogi.Board()
+        board.push_usi("2g2f")   # not the position other tests leave cached
+        net = AlphaZeroNetwork(num_blocks=1, num_filters=8, value_head_hidden=8)
+        make_evaluate_fn(net)(board)
+        legal_moves_fn(board)
+        assert calls == ["iter"]
+
 
 class TestApplyFn:
     def test_does_not_mutate_input_board(self):

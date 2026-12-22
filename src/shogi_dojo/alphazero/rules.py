@@ -190,14 +190,37 @@ def move_to_shogi_move(move: Move) -> shogi.Move:
 # ============================================================================
 
 
+# The most recent position's legal moves, as ``(sfen, moves)``. See
+# :func:`legal_moves_fn`.
+_last_legal_moves: tuple[str, tuple[shogi.Move, ...]] = ("", ())
+
+
 def legal_moves_fn(board: shogi.Board) -> list[shogi.Move]:
     """Enumerate all legal moves at ``board``.
 
     Returns a plain list (rather than the generator
     ``board.legal_moves`` returns) so that MCTS can index into it
     repeatedly without re-running move generation.
+
+    Move generation is the slowest part of a search in pure Python, so
+    two things here avoid repeating it:
+
+    - **We remember the last position's moves.** MCTS needs them twice
+      per new node: in ``evaluate_fn`` (to mask the policy) and again
+      when creating the edges. The position's SFEN is the lookup key. It
+      fully determines the legal moves, so the result stays correct even
+      if the caller changes ``board`` in place between calls.
+    - **We loop instead of calling** ``list(board.legal_moves)``.
+      ``list()`` first asks for the length, which python-shogi answers
+      by generating every move once just to count them.
     """
-    return list(board.legal_moves)
+    global _last_legal_moves
+    sfen = board.sfen()
+    cached_sfen, moves = _last_legal_moves
+    if sfen != cached_sfen:
+        moves = tuple([move for move in board.legal_moves])  # noqa: C416
+        _last_legal_moves = (sfen, moves)
+    return list(moves)   # a fresh list, so callers may modify it
 
 
 def apply_fn(board: shogi.Board, move: shogi.Move) -> shogi.Board:
@@ -302,7 +325,7 @@ def make_evaluate_fn(
         position = board_to_position(board)
         input_tensor = encode_position(position).unsqueeze(0).to(device)
 
-        legal = list(board.legal_moves)
+        legal = legal_moves_fn(board)
         if not legal:
             # Not expected on a non-terminal board; MCTS should have
             # caught terminality in is_terminal_fn first. Defensive

@@ -270,7 +270,7 @@ def play_game(
         pi_at_tau_one = policy_target(root, temperature=1.0)
         policy_tensor = _policy_dict_to_tensor(pi_at_tau_one, stm)
 
-        our_moves = [shogi_move_to_move(m) for m in board.legal_moves]
+        our_moves = [shogi_move_to_move(m) for m in legal_moves_fn(board)]
         mask_tensor = legal_move_mask(our_moves, stm)
 
         recorded_inputs.append(input_tensor)
