@@ -8,7 +8,7 @@ Each training sample is a ``(position, pro_move, game_outcome)`` triple
 extracted from a professional game:
 
 - ``position`` is encoded as a 45-channel tensor via
-  :func:`shogi_dojo.alphazero.encoding.encode_position`.
+  :func:`shogi_dojo.bonanza.encoding.encode_position`.
 - ``pro_move`` is the flat policy index (in [0, 11259)) of the move the
   professional played, via :func:`encode_move`.
 - ``game_outcome`` is +1 / -1 / 0 from the position's STM perspective,
@@ -37,14 +37,14 @@ import shogi.CSA
 import torch
 from torch.utils.data import Dataset, IterableDataset, get_worker_info
 
-from shogi_dojo.alphazero.encoding import (
+from shogi_dojo.bonanza.encoding import (
     encode_move,
     encode_position,
     legal_move_mask,
 )
-from shogi_dojo.alphazero.rules import board_to_position, shogi_move_to_move
+from shogi_dojo.bonanza.rules import board_to_position, shogi_move_to_move
 from shogi_dojo.bonanza.annotations import MISSING, parse_annotations
-from shogi_dojo.nnue.constants import (
+from shogi_dojo.bonanza.constants import (
     BLACK,
     WHITE,
 )

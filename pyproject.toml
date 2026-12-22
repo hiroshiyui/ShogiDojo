@@ -1,29 +1,24 @@
 [project]
 name = "shogi-dojo"
-version = "0.1.0"
-description = "NNUE training for Shogi (Japanese Chess)"
+version = "0.0.1"
+description = "Bonanza-method (supervised) policy and value network training for Shogi (Japanese Chess)"
 requires-python = ">=3.11"
-# GPL-3.0-or-later: python-shogi (a runtime dependency of the AlphaZero and
-# Bonanza paradigms) is GPL-3.0-only, so the combined work must be GPL-compatible.
+# GPL-3.0-or-later: python-shogi (a runtime dependency) is GPL-3.0-only, so the combined work must be GPL-compatible.
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE", "NOTICE.md"]
 dependencies = [
     "torch>=2.0",
     "numpy",
     "pyyaml",
-    # python-shogi is used only by the AlphaZero survey (src/shogi_dojo/alphazero/
-    # rules.py) for legal-move generation and terminal detection. The NNUE
-    # pipeline has no Python-side Shogi rule requirements and does not import
-    # it. Kept in the main dependency list rather than an extra because a
-    # future default AlphaZero training run would need it.
+    # Parses CSA game records and generates legal moves.
     "python-shogi",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff"]
 viz = ["tensorboard"]
-# Optional dependencies for exporting AlphaZero/Bonanza checkpoints to
-# portable formats (see scripts/alphazero/export_onnx.py and
+# Optional dependencies for exporting checkpoints to
+# portable formats (see scripts/bonanza/export_onnx.py and
 # export_torchscript.py). ``onnx`` is required for ONNX export itself;
 # ``onnxruntime`` adds round-trip verification. TorchScript export
 # needs no extras (it is part of torch).

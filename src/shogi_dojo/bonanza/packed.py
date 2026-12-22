@@ -44,7 +44,7 @@ A packed dataset is a directory::
       ...
 
 How the 45-channel input tensor is compressed (see
-:mod:`shogi_dojo.alphazero.encoding` for the channel layout):
+:mod:`shogi_dojo.bonanza.encoding` for the channel layout):
 
 - **Channels 0..27** are the own/opponent piece planes. Every value is
   exactly 0.0 or 1.0, so we store them as bits: 28 × 81 = 2,268 bits =
@@ -92,14 +92,14 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
-from shogi_dojo.alphazero.encoding import (
+from shogi_dojo.bonanza.encoding import (
     NUM_INPUT_CHANNELS,
     NUM_MOVE_PLANES,
     POLICY_DIM,
 )
 from shogi_dojo.bonanza.annotations import MISSING, parse_annotations
 from shogi_dojo.bonanza.dataset import parse_csa_file, replay_game
-from shogi_dojo.nnue.constants import NUM_FILES, NUM_RANKS, NUM_SQUARES
+from shogi_dojo.bonanza.constants import NUM_FILES, NUM_RANKS, NUM_SQUARES
 
 logger = logging.getLogger(__name__)
 

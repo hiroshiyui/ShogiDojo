@@ -26,29 +26,3 @@ jobs:
 
       - name: Run tests
         run: pytest tests/ -v
-
-  rust:
-    name: Rust tests & lint
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: tools/nnue/gensfen
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: tools/nnue/gensfen
-
-      - name: Check formatting
-        run: cargo fmt --check
-
-      - name: Lint with clippy
-        run: cargo clippy -- -D warnings
-
-      - name: Run tests
-        run: cargo test

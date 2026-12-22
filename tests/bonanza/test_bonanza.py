@@ -22,7 +22,7 @@ import pytest
 import torch
 import yaml
 
-from shogi_dojo.alphazero.encoding import (
+from shogi_dojo.bonanza.encoding import (
     NUM_INPUT_CHANNELS,
     NUM_MOVE_PLANES,
     POLICY_DIM,
@@ -34,7 +34,7 @@ from shogi_dojo.bonanza.dataset import (
     replay_game,
 )
 from shogi_dojo.bonanza.trainer import BonanzaTrainer
-from shogi_dojo.nnue.constants import NUM_FILES, NUM_RANKS
+from shogi_dojo.bonanza.constants import NUM_FILES, NUM_RANKS
 
 
 # ---------------------------------------------------------------------------

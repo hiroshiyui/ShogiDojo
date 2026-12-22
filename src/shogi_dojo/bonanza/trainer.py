@@ -1,18 +1,14 @@
 """Supervised training loop for Bonanza-method policy learning.
 
-This trainer is the simplest of ShogiDojo's three paradigms: standard
-epoch-based supervised learning on a fixed dataset of professional game
+Standard epoch-based supervised learning on a fixed dataset of professional game
 records. No MCTS, no self-play, no replay buffer — just a DataLoader
 and gradient descent.
 
-The network is the same :class:`AlphaZeroNetwork` used by the AlphaZero
-pipeline. Both heads are trained:
+The network is an :class:`AlphaZeroNetwork` (a ResNet with a policy and a
+value head, as introduced by AlphaZero). Both heads are trained:
 
 - **Policy head** → cross-entropy against the professional's move
 - **Value head** → MSE against the game outcome (+1 win / -1 loss / 0 draw)
-
-This produces weights that are architecturally compatible with AlphaZero
-and can warm-start self-play training.
 
 Optional training features (all off by default, so older configs and
 checkpoints behave exactly as before):
@@ -43,7 +39,7 @@ import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader, IterableDataset
 
-from shogi_dojo.alphazero.network import AlphaZeroNetwork, masked_log_softmax
+from shogi_dojo.bonanza.network import AlphaZeroNetwork, masked_log_softmax
 
 logger = logging.getLogger(__name__)
 

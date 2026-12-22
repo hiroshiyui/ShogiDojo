@@ -29,8 +29,7 @@ Compression ratios measured on this repo's data with `zstd -9`:
 | 3 | `data/packed/<name>/` (packed shards) | ~94 GB for full wdoor | archive → `data/archive/packed-<name>.tar.zst` | **~6–7% (~6 GB)** — consecutive positions in a game are nearly identical | ~10 min decompress vs ~18 h re-preprocessing |
 
 Always keep uncompressed, per training run: `bonanza_best.pt` and the
-highest-numbered `bonanza_epoch_*.pt`. Never touch `model.nnue`,
-`*.onnx`, or anything tracked by git.
+highest-numbered `bonanza_epoch_*.pt`. Never touch `*.onnx` or anything tracked by git.
 
 Tier 3 note: archive packed shards only when no training run will read
 them soon — training needs them uncompressed (memory-mapped). If they
@@ -40,7 +39,7 @@ alternative; offer both.
 ## Steps
 
 1. **Check nothing is still using the data.** Run
-   `pgrep -af 'preprocess_kifu|train_bonanza|train_alphazero|fetch_and_pack'`.
+   `pgrep -af 'preprocess_kifu|train_bonanza|upgrade_packed|fetch_and_pack'`.
    If anything matches, report it and stop: archiving or removing the
    inputs or checkpoints of a running job breaks it.
 2. **Survey.** From the repo root run:
@@ -59,7 +58,7 @@ alternative; offer both.
    - Tier 2: the run must have a `bonanza_best.pt` or a final epoch
      checkpoint that stays uncompressed. Suggest exporting the best model
      first if no `.onnx` exists for it:
-     `python scripts/alphazero/export_onnx.py --checkpoint checkpoints/<run>/bonanza_best.pt --output <run>.onnx --num-blocks N --num-filters F --value-head-hidden H`.
+     `python scripts/bonanza/export_onnx.py --checkpoint checkpoints/<run>/bonanza_best.pt --output <run>.onnx --num-blocks N --num-filters F --value-head-hidden H`.
      The architecture flags default to the v1 net (4/64/64) and **must
      match the run's config** — for v2 that is `--num-blocks 10
      --num-filters 128 --value-head-hidden 128` (see the `model:`

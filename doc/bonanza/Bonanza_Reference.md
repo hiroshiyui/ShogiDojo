@@ -3,18 +3,13 @@
 A technical reference for the Bonanza method of supervised evaluation
 learning from professional Shogi game records (kifu). This document
 covers the historical context, the learning formulation, and how the
-approach fits into ShogiDojo's three-paradigm survey.
-
-> **Bonanza is our preferred paradigm.** The group focuses its work on
-> playing strength here. See the [README](../../README.md) for how the
-> three paradigms relate.
+method is implemented in ShogiDojo.
 
 See also:
 
-- [`doc/nnue/NNUE_Reference.md`](../nnue/NNUE_Reference.md) — the NNUE
-  paradigm (learn from engine-generated scores).
-- [`doc/alphazero/AlphaZero_Reference.md`](../alphazero/AlphaZero_Reference.md) —
-  the AlphaZero paradigm (learn from self-play).
+- [`Network_and_Search.md`](Network_and_Search.md) — the network, its input
+  and move encoding, and the tree search used in matches.
+- [`Deployment.md`](Deployment.md) — using an exported network.
 
 ---
 
@@ -25,10 +20,9 @@ See also:
 3. [The Learning Formulation](#3-the-learning-formulation)
 4. [ShogiDojo's Implementation](#4-shogidojos-implementation)
 5. [Data: Professional Game Records](#5-data-professional-game-records)
-6. [Three-Paradigm Comparison](#6-three-paradigm-comparison)
-7. [Strengths and Limitations](#7-strengths-and-limitations)
-8. [Glossary](#8-glossary)
-9. [References](#9-references)
+6. [Strengths and Limitations](#6-strengths-and-limitations)
+7. [Glossary](#7-glossary)
+8. [References](#8-references)
 
 ---
 
@@ -48,16 +42,15 @@ In ShogiDojo's implementation, we frame this as a classification
 problem:
 
 ```
-Input:   A board position (encoded as a tensor, same as AlphaZero)
+Input:   A board position (encoded as a tensor)
 Label:   The move the professional played (an index into the policy space)
 Loss:    Cross-entropy between the network's predicted move distribution
          and the one-hot target (the professional's chosen move)
 ```
 
 No search is performed during training. The network learns purely from
-static position → move supervision. This makes the training loop much
-simpler than either NNUE (which requires an engine to generate training
-data) or AlphaZero (which requires MCTS self-play).
+static position → move supervision. This makes the training loop simple:
+no engine and no self-play is needed to generate data.
 
 ---
 
@@ -92,18 +85,14 @@ human-game-based training given sufficient compute.
 ### Modern Relevance
 
 Today the Bonanza method is not competitive at the top level, but it
-remains valuable for three reasons:
+remains valuable for two reasons:
 
 1. **Simplicity.** No search engine needed for data generation. No
    self-play infrastructure. Just a dataset and a standard training
    loop.
-2. **Warm-starting.** A network pre-trained on professional games
-   provides a much better starting point for AlphaZero self-play
-   than random initialization. This accelerates early training
-   significantly.
-3. **Pedagogy.** Supervised learning from labeled data is the most
-   familiar ML paradigm. Starting here before moving to NNUE or
-   AlphaZero gives the team a smooth on-ramp.
+2. **Pedagogy.** Supervised learning from labeled data is the most
+   familiar form of machine learning, which gives new members a smooth
+   on-ramp.
 
 ---
 
@@ -126,9 +115,8 @@ Black lost. The margin prevents overfitting to the exact outcome.
 
 ShogiDojo uses a modernized formulation: instead of learning an
 evaluation, we learn a **move-prediction policy**. This directly
-produces the probability distribution over legal moves that
-AlphaZero's policy head computes — making the Bonanza-trained
-network interchangeable with an AlphaZero-trained one.
+produces a probability distribution over legal moves, which tree
+search can use to decide what to look at first.
 
 ```
 Input:    position tensor x  (shape: 45 × 9 × 9)
@@ -142,10 +130,6 @@ The value head is trained simultaneously on the game outcome:
 Value target:  +1 if STM won the game, −1 if lost, 0 if draw
 Value loss:    MSE(tanh(value_output), value_target)
 ```
-
-This dual-head training means the resulting network is architecturally
-identical to an AlphaZero network and can be dropped into the
-AlphaZero self-play loop as a warm-start.
 
 ### Why Classification Instead of Regression?
 
@@ -162,15 +146,12 @@ making implementation straightforward.
 
 ### Architecture
 
-We reuse the AlphaZero network (`AlphaZeroNetwork` from
-`src/shogi_dojo/alphazero/network.py`) without modification. Both
-heads are trained:
+The network is a residual network with two heads, as introduced by
+AlphaZero (`AlphaZeroNetwork` in `src/shogi_dojo/bonanza/network.py`; see
+[Network_and_Search.md](Network_and_Search.md)). Both heads are trained:
 
 - **Policy head** → cross-entropy against the professional's move
 - **Value head** → MSE against the game outcome
-
-This produces a network that is architecturally identical to an
-AlphaZero-trained one, enabling warm-start experiments.
 
 ### Data Pipeline
 
@@ -371,7 +352,7 @@ utilization in `nvidia-smi`, these are the first things to check:
   Combined with `non_blocking=True` on the trainer's `.to(device)`
   calls (always on inside the trainer when using CUDA), transfers
   overlap with compute. CUDA-only; ignored on CPU.
-- **`batch_size`** — the default AlphaZero-family network is tiny
+- **`batch_size`** — the default network is tiny
   (~336K params). On a modern GPU, batch size must be large to keep
   the compute pipeline full. The default config uses `1024`; on an
   A100 or H100 you can probably push to `2048` or beyond.
@@ -660,49 +641,17 @@ piece-value awareness and common opening moves.
 
 ---
 
-## 6. Three-Paradigm Comparison
-
-| Aspect               | Bonanza (supervised)    | NNUE                        | AlphaZero                    |
-|-----------------------|-------------------------|-----------------------------|------------------------------|
-| Data source           | Professional games      | Engine self-play (gensfen)  | Network self-play (MCTS)     |
-| Human data required?  | **Yes** — the key input | No                          | No                           |
-| Search at training?   | No                      | Yes (alpha-beta in gensfen) | Yes (MCTS in self-play)      |
-| Search at play time?  | Optional (move ordering)| Yes (alpha-beta)            | Yes (MCTS)                   |
-| Training complexity   | **Simplest**            | Medium                      | Complex                      |
-| Strength ceiling      | Limited by human data   | Limited by search depth     | Limited by compute           |
-| Warm-start value      | **High** — for AlphaZero| N/A (different architecture)| N/A (is the target)          |
-| Implementation lines  | ~400                    | ~900                        | ~1,800                       |
-
-### The Key Trade-Off
-
-Bonanza is the **fastest to get running** but has the **lowest
-strength ceiling**: the network can never exceed the quality of the
-training data (professional games). NNUE and AlphaZero generate
-their own data at arbitrary quality, so they can in principle
-surpass any fixed dataset — but they need orders of magnitude more
-compute to do so.
-
-For a team with limited compute but access to professional game
-databases, Bonanza is the pragmatic starting point. The trained
-policy can then be used to warm-start AlphaZero self-play (Phase
-3.5 in the roadmap), combining the advantages of both approaches.
-
----
-
-## 7. Strengths and Limitations
+## 6. Strengths and Limitations
 
 ### Strengths
 
 - **No infrastructure.** No self-play engine, no MCTS, no replay
   buffer. Just a dataset, a network, and a training loop.
 - **Fast iteration.** Training on a pre-existing dataset is much
-  faster than generating new data. Hyperparameter sweeps that
-  would take days with AlphaZero take minutes with Bonanza.
+  faster than generating new data by self-play.
 - **Human-interpretable targets.** "Predict the professional's
   move" is immediately understandable; "match the MCTS visit
   distribution" requires algorithmic context.
-- **Warm-start capability.** The trained weights transfer directly
-  to AlphaZero's architecture.
 
 ### Limitations
 
@@ -719,12 +668,11 @@ policy can then be used to warm-start AlphaZero self-play (Phase
   self-play-based methods overcome.
 - **No search integration.** The training loop does not use search,
   so the network does not learn to work *with* a search algorithm.
-  AlphaZero's policy is specifically shaped to be useful inside
-  MCTS; Bonanza's policy is shaped to match human judgment.
+  Its policy is shaped to match the recorded moves.
 
 ---
 
-## 8. Glossary
+## 7. Glossary
 
 | Term                  | Definition |
 |-----------------------|------------|
@@ -732,11 +680,10 @@ policy can then be used to warm-start AlphaZero self-play (Phase
 | **CSA format**        | Computer Shogi Association standard format for game records. Machine-readable text with one move per line. |
 | **Kifu (棋譜)**       | A Shogi game record. Can be in CSA, KIF, or other formats. |
 | **Policy prediction** | Training a network to predict which move a strong player would choose, framed as multi-class classification. |
-| **Warm-start**        | Initializing a network's weights from a pre-trained checkpoint (e.g., Bonanza-trained) before starting a different training process (e.g., AlphaZero self-play). |
 
 ---
 
-## 9. References
+## 8. References
 
 - K. Hoki, *"Optimal control of minimax search results to learn
   positional evaluation,"* IPSJ Journal, 2006. The original Bonanza
@@ -750,8 +697,5 @@ policy can then be used to warm-start AlphaZero self-play (Phase
 
 ### Cross-References Within ShogiDojo
 
-- [`AlphaZero_Reference.md`](../alphazero/AlphaZero_Reference.md)
-- [`AlphaZero_Training_Reference.md`](../alphazero/AlphaZero_Training_Reference.md)
-- [`NNUE_Reference.md`](../nnue/NNUE_Reference.md)
-- [`Model_Training_Reference.md`](../nnue/Model_Training_Reference.md)
+- [`Network_and_Search.md`](Network_and_Search.md) — network architecture, encodings, tree search and matches.
 - [`Deployment.md`](Deployment.md) — single-source-of-truth contract for porting the trained network to a non-Python runtime (encoder layout, policy index decoding, value perspective convention).

@@ -8,7 +8,7 @@
 # =============================================================================
 
 model:
-  # Same architecture as AlphaZero (reused network). Tiny for speed.
+  # Tiny for speed.
   num_blocks: 1
   num_filters: 8
   value_head_hidden: 8

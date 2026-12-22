@@ -1,16 +1,14 @@
-# Bonanza / AlphaZero Network — Deployment Contract
+# Bonanza Network — Deployment Contract
 
 This document is the **single source of truth** for what a consumer of an exported `bonanza.onnx` (or `bonanza.ts`) file must implement to actually use the network. The exported file contains only the neural network — the surrounding encoder, mask, and decoder logic must be reimplemented in the deployment language (Swift, Kotlin, JavaScript, Rust, etc.).
 
 The contract does not depend on network size: `bonanza.onnx` (v1, 4×64) and `bonanza_v2.onnx` (v2, 10×128) have exactly the same inputs and outputs, so a consumer can swap one for the other.
 
-It applies equally to checkpoints from `BonanzaTrainer` and `AlphaZeroTrainer` because they share the same `AlphaZeroNetwork` architecture and use the same I/O conventions.
-
 The reference implementations are:
 
-- Encoder / decoder / mask: [`src/shogi_dojo/alphazero/encoding.py`](../../src/shogi_dojo/alphazero/encoding.py)
-- Value sign-flip on backup: [`src/shogi_dojo/alphazero/mcts.py`](../../src/shogi_dojo/alphazero/mcts.py)
-- Network shape: [`src/shogi_dojo/alphazero/network.py`](../../src/shogi_dojo/alphazero/network.py)
+- Encoder / decoder / mask: [`src/shogi_dojo/bonanza/encoding.py`](../../src/shogi_dojo/bonanza/encoding.py)
+- Value sign-flip on backup: [`src/shogi_dojo/bonanza/mcts.py`](../../src/shogi_dojo/bonanza/mcts.py)
+- Network shape: [`src/shogi_dojo/bonanza/network.py`](../../src/shogi_dojo/bonanza/network.py)
 
 If anything below disagrees with `encoding.py`, **the source is correct and this document is wrong** — please file a doc fix.
 
@@ -18,7 +16,7 @@ If anything below disagrees with `encoding.py`, **the source is correct and this
 
 ## 1. The .onnx file: I/O contract
 
-The exporter (`scripts/alphazero/export_onnx.py`) writes a model with:
+The exporter (`scripts/bonanza/export_onnx.py`) writes a model with:
 
 | Tensor | Name | Shape | Dtype | Notes |
 |---|---|---|---|---|
@@ -353,7 +351,7 @@ function backup(path, leaf_value):
 
 For greedy play **without search** (pick the argmax move from the policy and play it), you can ignore the value head entirely — only the policy matters.
 
-The reference is [`mcts.py::MCTS._simulate`](../../src/shogi_dojo/alphazero/mcts.py); CLAUDE.md flags this as a load-bearing invariant ("Perspective sign-flip on MCTS backup") with an explicit unit test that catches getting the sign wrong.
+The reference is [`mcts.py::MCTS._simulate`](../../src/shogi_dojo/bonanza/mcts.py); CLAUDE.md flags this as a load-bearing invariant ("Perspective sign-flip on MCTS backup") with an explicit unit test that catches getting the sign wrong.
 
 ---
 
@@ -422,7 +420,7 @@ Per-piece plane order (§3.2):
    Pro-Pawn, Pro-Lance, Pro-Knight, Pro-Silver, Horse, Dragon]
 ```
 
-**Important note for readers of the Python source:** the integer piece-type IDs in `src/shogi_dojo/nnue/constants.py` (`PAWN=0`, …, `DRAGON=12`, `KING=13`) are **not** the plane offsets in §3.2. They differ for King and the promoted pieces. The encoder maps source-code constants to plane offsets via the `ALL_PIECE_TYPES_ORDERED` list in `encoding.py`:
+**Important note for readers of the Python source:** the integer piece-type IDs in `src/shogi_dojo/bonanza/constants.py` (`PAWN=0`, …, `DRAGON=12`, `KING=13`) are **not** the plane offsets in §3.2. They differ for King and the promoted pieces. The encoder maps source-code constants to plane offsets via the `ALL_PIECE_TYPES_ORDERED` list in `encoding.py`:
 
 | Source-code constant | Integer value | Plane offset (§3.2) |
 |---|---:|---:|
@@ -434,7 +432,7 @@ Per-piece plane order (§3.2):
 | `HORSE`       | 11 | 12 |
 | `DRAGON`      | 12 | 13 |
 
-When porting, **use the plane offsets in §3.2 directly** — the source-code constants are an internal artifact of NNUE handling kings via separate buckets, and have no significance in the deployed model.
+When porting, **use the plane offsets in §3.2 directly** — the source-code constants are an internal numbering of the Python code and have no significance in the deployed model.
 
 Also: this repository's piece-type IDs are **not** the same as python-shogi's IDs (which are 1-indexed and use a different ordering). If you happen to be using python-shogi-style IDs in your target language's rule library, you'll need a small translation table.
 

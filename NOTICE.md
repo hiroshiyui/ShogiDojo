@@ -7,9 +7,8 @@ checkpoints or exported networks can find the attributions in one place.
 
 Shogi Dojo itself is licensed under the GNU General Public License v3.0 or
 later (see `LICENSE`). Software dependencies carry their own licenses and
-are declared in `pyproject.toml` and `tools/nnue/gensfen/Cargo.toml`. The
-one that shapes this project's license is `python-shogi` (GPL-3.0-only),
-which the AlphaZero and Bonanza paradigms import at runtime.
+are declared in `pyproject.toml`. The one that shapes this project's license is `python-shogi` (GPL-3.0-only),
+which the code imports at runtime.
 
 ## Data sources used for training
 
@@ -40,31 +39,11 @@ These records are **not** committed to this repository. Download and
 extraction instructions are in
 [doc/bonanza/Bonanza_Reference.md §5](doc/bonanza/Bonanza_Reference.md#5-data-professional-game-records).
 
-### Engine self-play positions (`gensfen`)
-
-The NNUE training data (`data/train.sfen`, and `model.nnue`) is generated
-locally by the repository's own `tools/nnue/gensfen` tool through
-alpha-beta self-play. It contains no third-party game records and needs
-no external attribution. Board representation and move generation inside
-`gensfen` use the `shogi` Rust crate (shogi-rs).
-
-### AlphaZero self-play positions
-
-AlphaZero-paradigm training data is produced by network self-play inside
-`train_alphazero.py` and is likewise self-generated. When a run is
-warm-started from a Bonanza checkpoint (`model.warm_start`), the resulting
-network is a derivative of the Floodgate-trained weights and the
-attribution above applies to it as well.
-
 ## Data sources referenced but not used
 
 The documentation mentions further datasets as options for future work.
 None of them were used to produce any artifact in this repository:
 
-- `nodchip/shogi_hao_depth9` on Hugging Face
-  (<https://huggingface.co/datasets/nodchip/shogi_hao_depth9>) — a
-  pre-generated NNUE training set, listed in
-  `doc/nnue/Model_Training_Reference.md` as an alternative to `gensfen`.
 - Japan Shogi Association professional records, World Computer Shogi
   Championship (WCSC) game archives, Shogi24 and 81Dojo dumps — listed
   in `doc/bonanza/Bonanza_Reference.md` as possible sources of

@@ -35,7 +35,7 @@ import pytest
 import torch
 from torch.utils.data import DataLoader
 
-from shogi_dojo.alphazero.encoding import NUM_INPUT_CHANNELS, NUM_MOVE_PLANES
+from shogi_dojo.bonanza.encoding import NUM_INPUT_CHANNELS, NUM_MOVE_PLANES
 from shogi_dojo.bonanza import packed as packed_module
 from shogi_dojo.bonanza.dataset import parse_csa_string, replay_game
 from shogi_dojo.bonanza.packed import (
@@ -48,7 +48,7 @@ from shogi_dojo.bonanza.packed import (
     unpack_batch,
 )
 from shogi_dojo.bonanza.trainer import BonanzaTrainer
-from shogi_dojo.nnue.constants import NUM_FILES, NUM_RANKS
+from shogi_dojo.bonanza.constants import NUM_FILES, NUM_RANKS
 
 _REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, os.path.join(_REPO_ROOT, "scripts", "bonanza"))
