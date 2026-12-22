@@ -1,6 +1,6 @@
 [project]
 name = "shogi-dojo"
-version = "0.0.1"
+version = "0.0.2"
 description = "Bonanza-method (supervised) policy and value network training for Shogi (Japanese Chess)"
 requires-python = ">=3.11"
 # GPL-3.0-or-later: python-shogi (a runtime dependency) is GPL-3.0-only, so the combined work must be GPL-compatible.
@@ -17,11 +17,8 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest", "ruff"]
 viz = ["tensorboard"]
-# Optional dependencies for exporting checkpoints to
-# portable formats (see scripts/bonanza/export_onnx.py and
-# export_torchscript.py). ``onnx`` is required for ONNX export itself;
-# ``onnxruntime`` adds round-trip verification. TorchScript export
-# needs no extras (it is part of torch).
+# Exporting checkpoints to ONNX (scripts/bonanza/export_onnx.py).
+# ``onnxruntime`` is used to check the exported file against PyTorch.
 export = ["onnx", "onnxruntime"]
 
 [build-system]

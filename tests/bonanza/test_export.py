@@ -1,6 +1,6 @@
-"""Tests for the TorchScript and ONNX export scripts.
+"""Tests for the ONNX export script.
 
-Each exporter is tested by:
+The exporter is tested by:
 1. Building a tiny ``AlphaZeroNetwork`` and saving a checkpoint.
 2. Running the export function on it.
 3. Loading the exported artifact back and comparing outputs against
@@ -26,7 +26,6 @@ _REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")
 sys.path.insert(0, os.path.join(_REPO_ROOT, "scripts", "bonanza"))
 
 from export_onnx import export_onnx  # noqa: E402
-from export_torchscript import export_torchscript  # noqa: E402
 
 from shogi_dojo.bonanza.encoding import NUM_INPUT_CHANNELS  # noqa: E402
 from shogi_dojo.bonanza.network import AlphaZeroNetwork  # noqa: E402
@@ -52,55 +51,6 @@ def _save_tiny_checkpoint(path: str) -> AlphaZeroNetwork:
         path,
     )
     return net
-
-
-# ---------------------------------------------------------------------------
-# TorchScript
-# ---------------------------------------------------------------------------
-
-
-class TestExportTorchScript:
-    def test_produces_file(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            ckpt = os.path.join(tmpdir, "tiny.pt")
-            out = os.path.join(tmpdir, "tiny.ts")
-            _save_tiny_checkpoint(ckpt)
-            export_torchscript(ckpt, out, **TINY)
-            assert os.path.exists(out)
-            assert os.path.getsize(out) > 0
-
-    def test_loaded_module_matches_pytorch(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            ckpt = os.path.join(tmpdir, "tiny.pt")
-            out = os.path.join(tmpdir, "tiny.ts")
-            net = _save_tiny_checkpoint(ckpt)
-            export_torchscript(ckpt, out, **TINY)
-
-            traced = torch.jit.load(out)
-            traced.eval()
-            x = torch.randn(2, NUM_INPUT_CHANNELS, NUM_RANKS, NUM_FILES)
-            with torch.no_grad():
-                ref_policy, ref_value = net(x)
-                out_policy, out_value = traced(x)
-            assert torch.allclose(ref_policy, out_policy, atol=1e-5)
-            assert torch.allclose(ref_value, out_value, atol=1e-5)
-
-    def test_supports_dynamic_batch_size(self):
-        # Trace with batch=1; verify the loaded module accepts any batch.
-        with tempfile.TemporaryDirectory() as tmpdir:
-            ckpt = os.path.join(tmpdir, "tiny.pt")
-            out = os.path.join(tmpdir, "tiny.ts")
-            _save_tiny_checkpoint(ckpt)
-            export_torchscript(ckpt, out, **TINY)
-            traced = torch.jit.load(out)
-            traced.eval()
-
-            for batch in (1, 4, 16):
-                x = torch.randn(batch, NUM_INPUT_CHANNELS, NUM_RANKS, NUM_FILES)
-                with torch.no_grad():
-                    p, v = traced(x)
-                assert p.shape == (batch, 139, NUM_RANKS, NUM_FILES)
-                assert v.shape == (batch, 1)
 
 
 # ---------------------------------------------------------------------------

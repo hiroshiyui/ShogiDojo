@@ -101,7 +101,7 @@ Details and per-epoch results: [Bonanza_Reference.md §4](doc/bonanza/Bonanza_Re
 
 ### Deploying the Trained Network
 
-A trained checkpoint is a standard PyTorch `.pt` file (model weights + optimizer state). For inference outside PyTorch — mobile apps, browsers, C++ engines — convert it to a portable format:
+A trained checkpoint is a standard PyTorch `.pt` file (model weights + optimizer state). For inference outside PyTorch — mobile apps, browsers, C++ engines — convert it to ONNX, a portable format:
 
 ```bash
 # Install export extras (onnx + onnxruntime)
@@ -111,14 +111,9 @@ pip install -e ".[export]"
 python scripts/bonanza/export_onnx.py \
     --checkpoint checkpoints/bonanza/bonanza_epoch_0050.pt \
     --output bonanza.onnx
-
-# TorchScript (when the deployment target already uses libtorch C++):
-python scripts/bonanza/export_torchscript.py \
-    --checkpoint checkpoints/bonanza/bonanza_epoch_0050.pt \
-    --output bonanza.ts
 ```
 
-For the v1 4×64 network both produce ~1.3 MB artifacts (336K params at float32) with named I/O and a dynamic batch dimension, so the same file works for one-position-at-a-time mobile inference and for batched server inference.
+For the v1 4×64 network the export is a ~1.3 MB file (336K params at float32) with named I/O and a dynamic batch dimension, so the same file works for one-position-at-a-time mobile inference and for batched server inference.
 
 Two exported networks are committed at the repository root, with identical I/O:
 

@@ -16,7 +16,7 @@ You are maintaining documentation for **ShogiDojo**, an academic Shogi AI resear
 | `doc/TODO.md` | Development roadmap, research directions, phase tracking | Tasks complete or new work planned |
 | `doc/bonanza/Network_and_Search.md` | Network architecture, input and move encoding, PUCT MCTS, search settings, matches | Architecture, MCTS, encoding, or match-tool changes |
 | `doc/bonanza/Bonanza_Reference.md` | History, supervised-classification formulation, CSA format, packed dataset, v2 training recipe and results, data sources | Formulation, data pipeline, training recipe, run results, or dataset recommendations change |
-| `doc/bonanza/Deployment.md` | Contract for consumers of exported `.onnx`/`.ts` networks: I/O tensors, encoder, mask, decoder, value sign | Encoding, export format, or shipped artifacts change |
+| `doc/bonanza/Deployment.md` | Contract for consumers of exported `.onnx` networks: I/O tensors, encoder, mask, decoder, value sign | Encoding, export format, or shipped artifacts change |
 | `configs/bonanza/{tiny,default,v2}.yaml` | Inline comments on every Bonanza hyperparameter (`default` = v1 recipe, `v2` = 10×128 + AMP + AdamW + cosine LR) | New config keys, defaults, or measured run numbers |
 
 ## Writing guidelines
