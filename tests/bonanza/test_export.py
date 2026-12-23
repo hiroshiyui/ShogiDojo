@@ -136,3 +136,71 @@ class TestExportOnnx:
             # verify=True but onnxruntime "missing" → must not raise.
             export_onnx(ckpt, out, verify=True, **TINY)
             assert os.path.exists(out)
+
+    # --- half precision (weights stored as float16) ---
+
+    def test_half_precision_shrinks_file_and_keeps_float32_io(self, tmp_path):
+        import onnx
+        from onnx import TensorProto
+
+        ckpt = str(tmp_path / "tiny.pt")
+        full, half = str(tmp_path / "full.onnx"), str(tmp_path / "half.onnx")
+        _save_tiny_checkpoint(ckpt)
+        export_onnx(ckpt, full, verify=False, **TINY)
+        export_onnx(ckpt, half, verify=False, half_precision=True, **TINY)
+
+        def weight_bytes(path):
+            return sum(len(t.raw_data) for t in onnx.load(path).graph.initializer
+                       if t.data_type in (TensorProto.FLOAT, TensorProto.FLOAT16))
+
+        assert weight_bytes(half) * 2 == weight_bytes(full)
+        assert os.path.getsize(half) < os.path.getsize(full)
+
+        # Consumers must not notice a difference: same names, types and shapes.
+        a, b = onnx.load(full).graph, onnx.load(half).graph
+        assert list(a.input) == list(b.input)
+        assert list(a.output) == list(b.output)
+        assert b.input[0].type.tensor_type.elem_type == TensorProto.FLOAT
+
+    def test_half_precision_outputs_are_close_to_pytorch(self, tmp_path):
+        ort = pytest.importorskip("onnxruntime")
+        import numpy as np
+
+        ckpt, out = str(tmp_path / "tiny.pt"), str(tmp_path / "half.onnx")
+        net = _save_tiny_checkpoint(ckpt)
+        export_onnx(ckpt, out, half_precision=True, **TINY)  # verify=True must pass too
+
+        sess = ort.InferenceSession(out, providers=["CPUExecutionProvider"])
+        x = torch.randn(3, NUM_INPUT_CHANNELS, NUM_RANKS, NUM_FILES)
+        policy, value = sess.run(None, {"board": x.numpy()})
+        with torch.no_grad():
+            ref_policy, ref_value = net(x)
+        assert policy.dtype == value.dtype == np.float32
+        assert np.allclose(policy, ref_policy.numpy(), atol=1e-2)
+        assert np.allclose(value, ref_value.numpy(), atol=1e-2)
+
+    def test_half_precision_refuses_weights_that_would_overflow(self, tmp_path):
+        ckpt = str(tmp_path / "tiny.pt")
+        _save_tiny_checkpoint(ckpt)
+        data = torch.load(ckpt, weights_only=True)
+        name = next(n for n in data["model_state_dict"] if n.startswith("value"))
+        data["model_state_dict"][name].fill_(1e6)  # float16 stops at 65,504
+        torch.save(data, ckpt)
+        with pytest.raises(ValueError, match="too large for float16"):
+            export_onnx(ckpt, str(tmp_path / "x.onnx"), half_precision=True, **TINY)
+
+    def test_half_precision_command_line_flag(self, tmp_path, monkeypatch):
+        import export_onnx as script
+
+        ckpt = str(tmp_path / "tiny.pt")
+        _save_tiny_checkpoint(ckpt)
+        sizes = {}
+        for flag in ([], ["--half-precision"]):
+            out = str(tmp_path / f"net{len(flag)}.onnx")
+            monkeypatch.setattr(sys, "argv", [
+                "export_onnx.py", "--checkpoint", ckpt, "--output", out,
+                "--num-blocks", "1", "--num-filters", "8", "--value-head-hidden", "8", *flag,
+            ])
+            script.main()
+            sizes[len(flag)] = os.path.getsize(out)
+        assert sizes[1] < sizes[0]

@@ -23,6 +23,10 @@ Usage:
         --checkpoint model.pt --output model.onnx \\
         --num-blocks 8 --num-filters 128
 
+    # Half the file size, for mobile apps. Inputs and outputs stay float32:
+    python scripts/bonanza/export_onnx.py \\
+        --checkpoint model.pt --output model_f16.onnx --half-precision
+
 If ``onnxruntime`` is installed, the export is round-trip verified
 (loaded back and compared against PyTorch outputs). Otherwise that
 check is skipped with a notice.
@@ -53,6 +57,7 @@ def export_onnx(
     value_head_hidden: int = 64,
     opset_version: int = 17,
     verify: bool = True,
+    half_precision: bool = False,
 ) -> None:
     """Export the network to ONNX with named I/O and dynamic batch axis.
 
@@ -68,6 +73,9 @@ def export_onnx(
 
     Opset 17 (default) is supported by ONNX Runtime ≥ 1.13 and is a
     safe baseline; bump it if you need newer ops.
+
+    With ``half_precision`` the weights are stored as float16, which halves
+    the file size. See :func:`_store_weights_as_float16`.
     """
     net = AlphaZeroNetwork(
         num_blocks=num_blocks,
@@ -133,6 +141,9 @@ def export_onnx(
             dynamo=False,
         )
 
+    if half_precision:
+        _store_weights_as_float16(output_path)
+
     size_kb = os.path.getsize(output_path) / 1024
     logger.info("Exported ONNX: %s (%.1f KB)", output_path, size_kb)
     logger.info(
@@ -140,13 +151,61 @@ def export_onnx(
     )
     logger.info("  Output: policy_logits (B, 139, 9, 9), value (B, 1)")
     logger.info("  Opset:  %d", opset_version)
+    if half_precision:
+        logger.info("  Weights: stored as float16, converted to float32 when loaded")
 
     if verify:
-        _verify_round_trip(output_path, net, dummy)
+        _verify_round_trip(output_path, net, dummy, half_precision=half_precision)
+
+
+def _store_weights_as_float16(onnx_path: str) -> None:
+    """Rewrite an ONNX file so its weights take 2 bytes each instead of 4.
+
+    Only the *storage* changes. Each weight tensor is saved as float16 and
+    followed by a ``Cast`` node that turns it back into float32. The network
+    still calculates in float32, so:
+
+    - inputs and outputs stay float32, and apps need no changes;
+    - it runs on any CPU, with or without float16 support;
+    - speed and memory use while running stay about the same. Only the file
+      (and the app download) gets smaller.
+
+    The cost is a small rounding of the weights: float16 keeps about 3
+    significant decimal digits.
+    """
+    import numpy as np
+    import onnx
+    from onnx import TensorProto, helper, numpy_helper
+
+    model = onnx.load(onnx_path)
+    graph = model.graph
+    casts, weights = [], []
+    for tensor in graph.initializer:  # "initializer" is ONNX's word for a stored weight
+        if tensor.data_type != TensorProto.FLOAT:
+            weights.append(tensor)  # e.g. integer shapes, which must stay exact
+            continue
+        values = numpy_helper.to_array(tensor)
+        # float16 cannot hold numbers above 65,504; they would become infinity.
+        if np.abs(values).max(initial=0.0) > np.finfo(np.float16).max:
+            raise ValueError(f"Weight {tensor.name!r} is too large for float16")
+        stored_name = f"{tensor.name}_float16"
+        weights.append(numpy_helper.from_array(values.astype(np.float16), stored_name))
+        # The Cast output takes over the old name, so the rest of the graph
+        # does not need to change.
+        casts.append(helper.make_node("Cast", [stored_name], [tensor.name], to=TensorProto.FLOAT))
+
+    # ONNX needs nodes in execution order, so the casts go first.
+    nodes = casts + list(graph.node)
+    del graph.node[:], graph.initializer[:]
+    graph.node.extend(nodes)
+    graph.initializer.extend(weights)
+    onnx.checker.check_model(model)
+    onnx.save(model, onnx_path)
 
 
 def _verify_round_trip(
     onnx_path: str, net: AlphaZeroNetwork, dummy: torch.Tensor,
+    *, half_precision: bool = False,
 ) -> None:
     """Load the ONNX file back and compare outputs against PyTorch.
 
@@ -172,12 +231,16 @@ def _verify_round_trip(
     # 1e-4 tolerance: ONNX Runtime and PyTorch use slightly different
     # convolution kernels and floating-point reduction orders, so exact
     # equality is not expected. 1e-4 catches genuine bugs while
-    # tolerating those numerics.
-    if not np.allclose(onnx_outs[0], ref_policy.numpy(), atol=1e-4):
+    # tolerating those numerics. Rounded float16 weights need more room.
+    policy_atol, value_atol = (1e-1, 1e-2) if half_precision else (1e-4, 1e-4)
+    if not np.allclose(onnx_outs[0], ref_policy.numpy(), atol=policy_atol):
         raise RuntimeError("ONNX policy output diverged from PyTorch")
-    if not np.allclose(onnx_outs[1], ref_value.numpy(), atol=1e-4):
+    if not np.allclose(onnx_outs[1], ref_value.numpy(), atol=value_atol):
         raise RuntimeError("ONNX value output diverged from PyTorch")
-    logger.info("  Round-trip verified: ONNX outputs match PyTorch (atol=1e-4).")
+    logger.info(
+        "  Round-trip verified: ONNX outputs match PyTorch (atol: policy %g, value %g).",
+        policy_atol, value_atol,
+    )
 
 
 def main():
@@ -212,6 +275,11 @@ def main():
         "--no-verify", action="store_true",
         help="Skip the round-trip verification step.",
     )
+    parser.add_argument(
+        "--half-precision", action="store_true",
+        help="Store the weights as float16, which halves the file size. "
+             "Inputs, outputs and speed stay the same.",
+    )
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -222,6 +290,7 @@ def main():
         value_head_hidden=args.value_head_hidden,
         opset_version=args.opset,
         verify=not args.no_verify,
+        half_precision=args.half_precision,
     )
 
 

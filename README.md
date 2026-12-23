@@ -113,6 +113,8 @@ python scripts/bonanza/export_onnx.py \
     --output bonanza.onnx
 ```
 
+Add `--half-precision` to store the weights as float16. This halves the file size, which matters for mobile apps. Inputs, outputs and speed stay the same.
+
 For the v1 4×64 network the export is a ~1.3 MB file (336K params at float32) with named I/O and a dynamic batch dimension, so the same file works for one-position-at-a-time mobile inference and for batched server inference.
 
 Two exported networks are committed at the repository root, with identical I/O:

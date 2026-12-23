@@ -26,6 +26,8 @@ The exporter (`scripts/bonanza/export_onnx.py`) writes a model with:
 
 The batch axis (`B`) is dynamic — the same file handles single-position mobile inference and large-batch server inference.
 
+Files exported with `--half-precision` follow the same contract. Only the stored weights are float16; the file converts them back to float32 when it is loaded, so `board`, `policy_logits` and `value` stay `float32`. The file is half the size, but memory use and speed while running are about the same.
+
 The network does **not** apply softmax, legal-move masking, or any decoding. All of that is the consumer's responsibility.
 
 ---

@@ -62,7 +62,7 @@ All modules are in `src/shogi_dojo/bonanza/`.
 - `rules.py` — python-shogi adapter: `legal_moves_fn`, `apply_fn`, `is_terminal_fn` (mate, repetition, perpetual check, move limit), `make_evaluate_fn`. Piece-type translation (python-shogi uses 1-indexed IDs).
 - `evaluation.py` — `run_match()` and `MatchResult`: color-swapped matches between two networks, with an Elo-difference estimate.
 
-**Scripts** (`scripts/bonanza/`): `preprocess_kifu.py`, `upgrade_packed.py`, `match.py` (detects each checkpoint's size), `make_random_checkpoint.py` (sanity-floor opponent) and `export_onnx.py` (needs the `[export]` extra).
+**Scripts** (`scripts/bonanza/`): `preprocess_kifu.py`, `upgrade_packed.py`, `match.py` (detects each checkpoint's size), `make_random_checkpoint.py` (sanity-floor opponent) and `export_onnx.py` (needs the `[export]` extra; `--half-precision` stores the weights as float16 for a file half the size).
 
 ## Testing Policy
 
