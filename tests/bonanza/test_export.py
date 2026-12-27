@@ -25,7 +25,7 @@ import torch
 _REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, os.path.join(_REPO_ROOT, "scripts", "bonanza"))
 
-from export_onnx import export_onnx  # noqa: E402
+from export_onnx import VERIFICATION_SFENS, _verification_batch, _verify_round_trip, export_onnx  # noqa: E402
 
 from shogi_dojo.bonanza.encoding import NUM_INPUT_CHANNELS  # noqa: E402
 from shogi_dojo.bonanza.network import AlphaZeroNetwork  # noqa: E402
@@ -136,6 +136,66 @@ class TestExportOnnx:
             # verify=True but onnxruntime "missing" → must not raise.
             export_onnx(ckpt, out, verify=True, **TINY)
             assert os.path.exists(out)
+
+    # --- the check that runs after an export ---
+
+    def test_verification_uses_real_positions(self):
+        import shogi
+
+        boards, legal = _verification_batch()
+        count = len(VERIFICATION_SFENS)
+        assert boards.shape == (count, NUM_INPUT_CHANNELS, NUM_RANKS, NUM_FILES)
+        assert legal.shape == (count, 139, NUM_RANKS, NUM_FILES)
+        # Encoded boards stay within 0..1; random noise would not.
+        assert boards.min() >= 0 and boards.max() <= 1
+        for sfen, mask in zip(VERIFICATION_SFENS, legal):
+            assert mask.sum() == len(list(shogi.Board(sfen).legal_moves)) > 0
+        # Both sides to move are covered.
+        assert {sfen.split()[1] for sfen in VERIFICATION_SFENS} == {"b", "w"}
+
+    @pytest.mark.parametrize("half_precision", [False, True])
+    @pytest.mark.parametrize("head", ["policy", "value"])
+    def test_verification_rejects_a_file_that_differs(self, tmp_path, half_precision, head):
+        pytest.importorskip("onnxruntime")
+        ckpt, out = str(tmp_path / "tiny.pt"), str(tmp_path / "tiny.onnx")
+        net = _save_tiny_checkpoint(ckpt)
+        export_onnx(ckpt, out, half_precision=half_precision, **TINY)  # a good file passes
+
+        # Change the network after the export, so the file no longer matches.
+        with torch.no_grad():
+            for name, weight in net.named_parameters():
+                if name.startswith(head):
+                    weight.add_(0.5)
+        with pytest.raises(RuntimeError, match=f"{head} output diverged"):
+            _verify_round_trip(out, net, half_precision=half_precision)
+
+    def test_half_precision_check_ignores_illegal_moves(self, tmp_path, monkeypatch):
+        # Large rounding differences on illegal moves must not fail a good
+        # file, but the same difference on a legal move must.
+        ort = pytest.importorskip("onnxruntime")
+        ckpt, out = str(tmp_path / "tiny.pt"), str(tmp_path / "tiny.onnx")
+        net = _save_tiny_checkpoint(ckpt)
+        export_onnx(ckpt, out, half_precision=True, **TINY)
+        _, legal = _verification_batch()
+        real_session = ort.InferenceSession
+
+        def session_with_error_at(cells):
+            class Session:
+                def __init__(self, *args, **kwargs):
+                    self._session = real_session(*args, **kwargs)
+
+                def run(self, *args):
+                    policy, value = self._session.run(*args)
+                    policy = policy.copy()
+                    policy[cells.numpy()] += 0.4
+                    return policy, value
+            return Session
+
+        monkeypatch.setattr(ort, "InferenceSession", session_with_error_at(~legal))
+        _verify_round_trip(out, net, half_precision=True)
+        monkeypatch.setattr(ort, "InferenceSession", session_with_error_at(legal))
+        with pytest.raises(RuntimeError, match="policy output diverged"):
+            _verify_round_trip(out, net, half_precision=True)
 
     # --- half precision (weights stored as float16) ---
 

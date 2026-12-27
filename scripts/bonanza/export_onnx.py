@@ -39,13 +39,24 @@ import logging
 import os
 import warnings
 
+import shogi
 import torch
 
-from shogi_dojo.bonanza.encoding import NUM_INPUT_CHANNELS
-from shogi_dojo.bonanza.network import AlphaZeroNetwork
 from shogi_dojo.bonanza.constants import NUM_FILES, NUM_RANKS
+from shogi_dojo.bonanza.encoding import NUM_INPUT_CHANNELS, encode_position, legal_move_mask
+from shogi_dojo.bonanza.network import AlphaZeroNetwork
+from shogi_dojo.bonanza.rules import board_to_position, legal_moves_fn, shogi_move_to_move
 
 logger = logging.getLogger(__name__)
+
+# Real positions for checking an exported file, in SFEN (a text format for
+# Shogi positions). They cover the opening, both sides to move, promoted
+# pieces and pieces in hand.
+VERIFICATION_SFENS = (
+    "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1",
+    "l6nl/5+P1gk/2np1S3/p1p4Pp/3P2Sp1/1PPb2P1P/P5GS1/R8/LN4bKL w RGgsn5p 1",
+    "8l/1l+R2P3/p2pBG1pp/kps1p4/Nn1P2G2/P1P1P2PP/1PS6/1KSG3+r1/LN2+p3L w Sbgn3p 124",
+)
 
 
 def export_onnx(
@@ -155,7 +166,7 @@ def export_onnx(
         logger.info("  Weights: stored as float16, converted to float32 when loaded")
 
     if verify:
-        _verify_round_trip(output_path, net, dummy, half_precision=half_precision)
+        _verify_round_trip(output_path, net, half_precision=half_precision)
 
 
 def _store_weights_as_float16(onnx_path: str) -> None:
@@ -203,11 +214,32 @@ def _store_weights_as_float16(onnx_path: str) -> None:
     onnx.save(model, onnx_path)
 
 
+def _verification_batch() -> tuple[torch.Tensor, torch.Tensor]:
+    """Encode :data:`VERIFICATION_SFENS` as network inputs.
+
+    Returns:
+        ``(boards, legal_mask)`` with shapes ``(B, 45, 9, 9)`` and
+        ``(B, 139, 9, 9)``. The mask is True where a move is legal.
+    """
+    boards, masks = [], []
+    for sfen in VERIFICATION_SFENS:
+        board = shogi.Board(sfen)
+        position = board_to_position(board)
+        moves = [shogi_move_to_move(move) for move in legal_moves_fn(board)]
+        boards.append(encode_position(position))
+        mask = legal_move_mask(moves, position.side_to_move)
+        masks.append(mask.reshape(-1, NUM_RANKS, NUM_FILES))
+    return torch.stack(boards), torch.stack(masks)
+
+
 def _verify_round_trip(
-    onnx_path: str, net: AlphaZeroNetwork, dummy: torch.Tensor,
-    *, half_precision: bool = False,
+    onnx_path: str, net: AlphaZeroNetwork, *, half_precision: bool = False,
 ) -> None:
     """Load the ONNX file back and compare outputs against PyTorch.
+
+    The comparison uses real positions, not random noise. A trained network
+    has never seen noise and answers it with extreme numbers (v3 went down
+    to -308), which makes harmless float16 rounding look like a large error.
 
     Skipped (with an informational log) when ``onnxruntime`` is not
     installed — the export itself only needs ``torch``, so the
@@ -223,19 +255,26 @@ def _verify_round_trip(
         return
 
     sess = ort.InferenceSession(onnx_path, providers=["CPUExecutionProvider"])
-    onnx_outs = sess.run(None, {"board": dummy.numpy()})
+    boards, legal_mask = _verification_batch()
+    onnx_policy, onnx_value = sess.run(["policy_logits", "value"], {"board": boards.numpy()})
 
     with torch.no_grad():
-        ref_policy, ref_value = net(dummy)
+        ref_policy, ref_value = (output.numpy() for output in net(boards))
+
+    if half_precision:
+        # Compare legal moves only. Players discard the scores of illegal
+        # moves, and those are large negative numbers with more rounding.
+        onnx_policy = onnx_policy[legal_mask.numpy()]
+        ref_policy = ref_policy[legal_mask.numpy()]
 
     # 1e-4 tolerance: ONNX Runtime and PyTorch use slightly different
     # convolution kernels and floating-point reduction orders, so exact
     # equality is not expected. 1e-4 catches genuine bugs while
     # tolerating those numerics. Rounded float16 weights need more room.
     policy_atol, value_atol = (1e-1, 1e-2) if half_precision else (1e-4, 1e-4)
-    if not np.allclose(onnx_outs[0], ref_policy.numpy(), atol=policy_atol):
+    if not np.allclose(onnx_policy, ref_policy, atol=policy_atol):
         raise RuntimeError("ONNX policy output diverged from PyTorch")
-    if not np.allclose(onnx_outs[1], ref_value.numpy(), atol=value_atol):
+    if not np.allclose(onnx_value, ref_value, atol=value_atol):
         raise RuntimeError("ONNX value output diverged from PyTorch")
     logger.info(
         "  Round-trip verified: ONNX outputs match PyTorch (atol: policy %g, value %g).",
