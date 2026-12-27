@@ -20,12 +20,12 @@ Earlier revisions also contained NNUE and AlphaZero self-play pipelines. They we
 ```
 ShogiDojo/
 ├── train_bonanza.py           # Entry point: supervised training
-├── configs/bonanza/           # YAML configs (tiny, default = v1, v2)
+├── configs/bonanza/           # YAML configs (tiny, default = v1, v2, v3)
 ├── src/shogi_dojo/bonanza/    # Implementation
 ├── scripts/bonanza/           # Preprocessing, export, matches
 ├── tests/bonanza/             # Test suite
 ├── doc/bonanza/               # Reference documents
-├── bonanza.onnx, bonanza_v2.onnx   # Exported trained networks
+├── bonanza.onnx, bonanza_v2.onnx, bonanza_v3.onnx   # Exported trained networks
 └── pyproject.toml
 ```
 
@@ -95,7 +95,8 @@ python train_bonanza.py --config configs/bonanza/v2.yaml \
 | Run | Data | Network | Training time | Move accuracy |
 |---|---|---|---|---|
 | v1 (`default.yaml`, streaming) | 166,740 games | 4×64, 336K params | ~4.5 days | 44.5% (training data) |
-| v2 (`v2.yaml`, packed) | 1,571,095 games | 10×128, 3.0M params | ~24 h + 18 h preprocessing | **54.3% (held-out games)**; beat v1 208–0 |
+| v2 (`v2.yaml`, packed) | 1,571,095 games | 10×128, 3.0M params | ~24 h + 18 h preprocessing | 54.3% (held-out games); beat v1 208–0 |
+| v3 (`v3.yaml`, packed) | same as v2 | 15×192, 10.1M params | ~71 h, reusing the v2 data | **56.4% (held-out games)** |
 
 Details and per-epoch results: [Bonanza_Reference.md §4](doc/bonanza/Bonanza_Reference.md#4-shogidojos-implementation).
 
@@ -117,14 +118,15 @@ Add `--half-precision` to store the weights as float16. This halves the file siz
 
 For the v1 4×64 network the export is a ~1.3 MB file (336K params at float32) with named I/O and a dynamic batch dimension, so the same file works for one-position-at-a-time mobile inference and for batched server inference.
 
-Two exported networks are committed at the repository root, with identical I/O:
+Three exported networks are committed at the repository root, with identical I/O:
 
 | File | Network | Params | Size | Notes |
 |---|---|---|---|---|
 | `bonanza.onnx` | v1, 4×64 | 336K | 1.3 MB | 44.5% move accuracy |
 | `bonanza_v2.onnx` | v2, 10×128 | 3.0M | 12 MB | 54.3% held-out accuracy; beat v1 208–0 |
+| `bonanza_v3.onnx` | v3, 15×192 | 10.1M | 20 MB (half precision) | 56.4% held-out accuracy; ~3.3× slower per position than v2 on a PC CPU |
 
-Larger networks must be exported with matching size flags, e.g. `--num-blocks 10 --num-filters 128 --value-head-hidden 128` for v2.
+Larger networks must be exported with matching size flags, e.g. `--num-blocks 10 --num-filters 128 --value-head-hidden 128` for v2, or `--num-blocks 15 --num-filters 192 --value-head-hidden 128` for v3.
 
 The exported file contains only the network — to actually use it in a deployment language (Swift, Kotlin, JavaScript, Rust) you also need an encoder, a legal-move mask, a policy decoder, and the value sign-flip convention. [doc/bonanza/Deployment.md](doc/bonanza/Deployment.md) is the single-source-of-truth contract for those pieces.
 

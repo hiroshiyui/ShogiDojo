@@ -444,6 +444,39 @@ The run's artifacts are committed: ``bonanza_v2.onnx`` and
 ``checkpoints/bonanza_v2/bonanza_epoch_000{1..4}.pt`` (epoch 4 is also
 the best-validation model), plus ``train.log`` and the match logs.
 
+#### v3 results (2026-12-27)
+
+v3 is the v2 recipe with a larger network (15×192, 10.1M parameters, 3.3×
+v2; ``configs/bonanza/v3.yaml``). It used the same games and the same
+held-out positions. Training took about **71 h** at ~2,900 samples/s on an
+RTX 3060, not counting pauses.
+
+| After epoch | Val loss | Policy | Value | Val accuracy | v2 accuracy |
+|---|---|---|---|---|---|
+| 1 | 1.769 | 1.480 | 0.577 | 52.86% | 51.08% |
+| 2 | 1.711 | 1.428 | 0.567 | 54.08% | 52.31% |
+| 3 | 1.645 | 1.370 | 0.550 | 55.56% | 53.58% |
+| 4 | 1.611 | 1.339 | 0.544 | **56.43%** | 54.33% |
+
+Compare the accuracy and policy columns with v2, but **not the value or
+total loss**: v3 was trained and tested on corrected game results
+(``wdoor_all_v2``), where 2.6% of positions changed from a draw to a win
+or loss.
+
+Every measure improved after every epoch, so there was no harmful
+overfitting. Early in epoch 4, though, training accuracy was already
+~0.4 points above the last held-out score, which v2 never showed. An even
+larger network may need more games rather than more epochs.
+
+**Strength is not measured yet.** Better move prediction should help, but
+v3 needs ~9.0 ms per position on a PC CPU (2 threads) against ~2.7 ms for
+v2, so with equal thinking time it searches fewer positions.
+
+``bonanza_v3.onnx`` is the epoch 4 network, the best on held-out games,
+stored in half precision (20 MB instead of 40 MB). On 8,000 held-out
+positions it chose the same move as the full-precision export every time,
+and the value differed by at most 0.004. The v3 checkpoints are not in git.
+
 ### Checkpoint Cadence
 
 Two independent checkpoint triggers:
@@ -578,12 +611,12 @@ Common sources include:
 
   **Total: 1,590,854 CSA files.** Replaying them gives 1,571,095
   parseable games and **188.4M positions** (~120 per game, with
-  `--min-ply 1`). The two runs used:
+  `--min-ply 1`). The runs used:
 
   | Run | Archives | Games | Positions |
   |---|---|---|---|
   | v1 | 2025 + 2026 | 166,740 | ~13M with `--min-ply 10` |
-  | v2 | all 16 | 1,571,095 | 188.4M with `--min-ply 1` |
+  | v2, v3 | all 16 | 1,571,095 | 188.4M with `--min-ply 1` |
 
   Most games are engine-vs-engine; many involve strong human players
   as well. Good for bootstrapping — filter by player rating if

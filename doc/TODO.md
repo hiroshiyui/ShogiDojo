@@ -4,15 +4,13 @@
 
 - [ ] **Finite Elo estimate for v2.** v2 beat v1 208–0, so v1 is too
   weak a reference to measure v2 (only a lower bound of ~+735 Elo).
-  Re-run against a closer opponent (a future larger net, or a v2
-  checkpoint from epoch 1) and/or at `--temperature 0.5` so games
-  differ, and report Elo with a confidence interval.
-- [ ] **Larger network (15×192, ~10M params) on the packed archive.**
-  v2's validation accuracy still rose ~0.7 points per epoch, so it is
-  not saturated. The recipe is ready in `configs/bonanza/v3.yaml`. A
-  3,000-step trial ran at ~2,840 samples/s on an RTX 3060, so 4 epochs
-  take ~3 days; no preprocessing needed (reuse
-  `data/packed/wdoor_all_v2`).
+  Re-run against a closer opponent (v3, or a v2 checkpoint from epoch
+  1) and/or at `--temperature 0.5` so games differ, and report Elo with
+  a confidence interval.
+- [ ] **Measure v3's playing strength against v2.** v3 predicts moves
+  better (56.43% against 54.33%) but takes ~3.3× as long per position on
+  a CPU. Play one match with equal simulations and one with equal
+  thinking time, and time `bonanza_v3.onnx` on a real phone.
 - [ ] **Filter training games by player rating** *(low priority)*. Version
   2 shards store the ratings, but v2's move accuracy is similar for
   movers rated 1500 to 4000+, so little gain is expected.
@@ -58,6 +56,14 @@ detects each checkpoint's architecture, so differently-sized networks
 can play each other. Artifacts committed as `bonanza_v2.onnx` and
 `checkpoints/bonanza_v2/`; results in `doc/bonanza/Bonanza_Reference.md`
 "v2 results".
+
+### Bonanza v3: larger network — Done (2026-12-27)
+
+Trained a 15×192 network (10.1M params) with the v2 recipe on the same
+games, in ~71 h on one RTX 3060. It reached 56.43% top-1 move accuracy on
+held-out games, 2.10 points above v2, without harmful overfitting.
+Exported in half precision as `bonanza_v3.onnx` (20 MB); results in
+`doc/bonanza/Bonanza_Reference.md` "v3 results".
 
 ### Shard format version 2 — Done (2026-12-22)
 

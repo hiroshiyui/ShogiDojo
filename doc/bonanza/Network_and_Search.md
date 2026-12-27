@@ -78,8 +78,8 @@ across games.
 | KataGo (b40c256)  | 40              | 256           | ~46 M      |
 | dlshogi-large     | 15–20           | 192–256       | ~10–25 M   |
 
-ShogiDojo's own networks are much smaller: v1 has 4 blocks × 64 filters
-(336K parameters) and v2 has 10 × 128 (3.0M). See
+ShogiDojo's own networks: v1 has 4 blocks × 64 filters (336K
+parameters), v2 has 10 × 128 (3.0M) and v3 has 15 × 192 (10.1M). See
 [Bonanza_Reference.md §4](Bonanza_Reference.md#4-shogidojos-implementation).
 
 ---

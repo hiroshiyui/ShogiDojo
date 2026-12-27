@@ -1,7 +1,8 @@
 # v3 Training: Control Commands
 
-The full v3 run (`configs/bonanza/v3.yaml`, 4 epochs) started on 2026-12-23 at 01:31.
-Without pauses it should finish around 00:30 on 2026-12-26.
+**This run is finished.** The full v3 run (`configs/bonanza/v3.yaml`, 4 epochs) started on 2026-12-23 at 01:31 and ended on 2026-12-27 at 22:19, including several pauses. It reached 56.43% accuracy on held-out games. See "v3 results" in [Bonanza_Reference.md](Bonanza_Reference.md).
+
+The commands below are kept as a guide for future runs. Change `v3` to the new run's name.
 
 Run every command from the repository root.
 
