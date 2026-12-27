@@ -475,7 +475,12 @@ v2, so with equal thinking time it searches fewer positions.
 ``bonanza_v3.onnx`` is the epoch 4 network, the best on held-out games,
 stored in half precision (20 MB instead of 40 MB). On 8,000 held-out
 positions it chose the same move as the full-precision export every time,
-and the value differed by at most 0.004. The v3 checkpoints are not in git.
+and the value differed by at most 0.004. 
+``checkpoints/bonanza_v3/bonanza_best_weights.pt`` (40 MB) holds the same
+network in full precision, for matches, exports and further training. It is
+``bonanza_best.pt`` without the optimizer state, because the full file
+(121 MB) is over GitHub's 100 MB limit. ``--resume`` therefore cannot use
+it. The other v3 checkpoints are not in git.
 
 ### Checkpoint Cadence
 
