@@ -1,6 +1,6 @@
 [project]
 name = "shogi-dojo"
-version = "0.0.2"
+version = "0.0.3"
 description = "Bonanza-method (supervised) policy and value network training for Shogi (Japanese Chess)"
 requires-python = ">=3.11"
 # GPL-3.0-or-later: python-shogi (a runtime dependency) is GPL-3.0-only, so the combined work must be GPL-compatible.
