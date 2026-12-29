@@ -41,7 +41,7 @@ from typing import Callable, Iterable, Optional, Union
 import numpy as np
 import shogi
 
-from shogi_dojo.bonanza.mcts import MCTS, Node, sample_move
+from shogi_dojo.bonanza.mcts import MCTS, Node, is_decided, sample_move
 from shogi_dojo.bonanza.rules import apply_fn, is_terminal_fn, legal_moves_fn
 from shogi_dojo.bonanza.usi_identity import identity_lines
 
@@ -54,6 +54,10 @@ Choice = Union[shogi.Move, str]
 
 # Options that every USI engine accepts, even if it does not list them.
 _IMPLICIT_OPTIONS = {"USI_Hash", "USI_Ponder"}
+
+# The search speed varies, so expect up to 20% more simulations in the
+# remaining time than the speed so far suggests (see UsiServer._think).
+_SPEED_MARGIN = 1.2
 
 
 class UsiError(RuntimeError):
@@ -416,27 +420,47 @@ class UsiServer:
         endless = "infinite" in words or "ponder" in words
         seconds = None if endless else thinking_time(limits, self._board.turn == shogi.BLACK)
         simulations = 10**9 if endless else max(1, limits.get("nodes", self.simulations))
+        # Stopping early keeps the most visited move, so it is only right if
+        # that move is played (temperature 0). "go nodes N" asks for exactly
+        # N simulations.
+        early_stop = not endless and "nodes" not in limits and self.temperature <= 0
         mcts = self._ensure_loaded()
         self._stop.clear()
         self._thread = threading.Thread(
-            target=self._think, args=(mcts, self._board, simulations, seconds, endless),
+            target=self._think,
+            args=(mcts, self._board, simulations, seconds, endless, early_stop),
             daemon=True,
         )
         self._thread.start()
 
     def _think(
         self, mcts: MCTS, board: shogi.Board, simulations: int,
-        seconds: Optional[float], endless: bool,
+        seconds: Optional[float], endless: bool, early_stop: bool,
     ) -> None:
         move = RESIGN
+        start = time.monotonic()
+        deadline = math.inf if seconds is None else start + seconds
+
+        def should_stop(root: Node) -> bool:
+            now = time.monotonic()
+            if self._stop.is_set() or now >= deadline:
+                return True
+            if not early_stop:
+                return False
+            # How many simulations could still follow? With a clock, assume
+            # the speed so far. A move that got *every* visit is then decided
+            # after a bit more than half of the time, others later. The time
+            # saved stays on the clock for harder moves.
+            done = root.total_visits
+            remaining = simulations - done
+            if seconds is not None:
+                speed = done / max(now - start, 1e-6)
+                remaining = min(remaining, speed * (deadline - now) * _SPEED_MARGIN)
+            return is_decided(root, remaining)
+
         try:
-            start = time.monotonic()
-            deadline = math.inf if seconds is None else start + seconds
             if legal_moves_fn(board):
-                root = mcts.search(
-                    board, simulations,
-                    should_stop=lambda: self._stop.is_set() or time.monotonic() >= deadline,
-                )
+                root = mcts.search(board, simulations, should_stop=should_stop)
                 if root.edges:
                     self._write(_info_line(root, time.monotonic() - start))
                     move = sample_move(

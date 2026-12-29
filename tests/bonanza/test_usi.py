@@ -282,12 +282,50 @@ class TestUsiServer:
 
     def test_simulations_option_limits_the_search(self):
         out = _serve("setoption name Simulations value 3", "position startpos", "go")
-        assert "nodes 3 " in out[0]
+        assert int(out[0].split()[4]) <= 3      # fewer if the move is decided earlier
 
     def test_clock_limits_the_search(self):
         start = time.monotonic()
         _serve("position startpos", "go btime 0 wtime 0 byoyomi 700", simulations=10**6)
         assert time.monotonic() - start < 5
+
+    # Two evaluators: one is sure about 7g7f, the other likes all moves equally.
+    @staticmethod
+    def _sure(board):
+        prior, value = _uniform(board)
+        return {m: 0.99 if m.usi() == "7g7f" else 1e-4 for m in prior}, value
+
+    def test_obvious_move_is_played_early(self):
+        out: list[str] = []
+        server = UsiServer(lambda: self._sure, out.append, simulations=100)
+        server._handle("position", "startpos")
+        server._handle("go", "")
+        server._thread.join(20)
+        nodes = int(out[0].split()[4])
+        assert 50 <= nodes < 70      # a clear leader is decided after about half
+        assert out[1] == "bestmove 7g7f"
+
+    @pytest.mark.parametrize("go, temperature", [("nodes 100", 0.0), ("", 0.5)])
+    def test_no_early_stop_when_it_would_be_wrong(self, go, temperature):
+        """Exact node counts are respected; random choice needs all visits."""
+        out: list[str] = []
+        server = UsiServer(
+            lambda: self._sure, out.append, simulations=100, temperature=temperature,
+        )
+        server._handle("position", "startpos")
+        server._handle("go", go)
+        server._thread.join(20)
+        assert "nodes 100 " in out[0]
+
+    def test_only_legal_move_is_played_at_once(self):
+        # The king on 5i is in check from the gold on 5h, which is unprotected
+        # and covers every other square: taking it is the only move.
+        position = "sfen 4k4/9/9/9/9/9/9/4g4/4K4 b - 1"
+        assert len(list(parse_position(position).legal_moves)) == 1
+        start = time.monotonic()
+        out = _serve(f"position {position}", "go byoyomi 10000", simulations=10**6)
+        assert time.monotonic() - start < 2
+        assert "nodes 1 " in out[0] and out[1] == "bestmove 5i5h"
 
     def test_infinite_answers_only_after_stop(self):
         out: list[str] = []

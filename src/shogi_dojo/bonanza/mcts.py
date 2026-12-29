@@ -406,7 +406,7 @@ class MCTS:
         dirichlet_alpha: float | None = None,
         dirichlet_epsilon: float = 0.0,
         rng: np.random.Generator | None = None,
-        should_stop: Callable[[], bool] | None = None,
+        should_stop: Callable[[Node], bool] | None = None,
     ) -> Node:
         """Run ``num_simulations`` MCTS simulations from ``root_state``.
 
@@ -424,10 +424,10 @@ class MCTS:
             dirichlet_epsilon: Mixture weight for the Dirichlet noise.
                 Ignored when ``dirichlet_alpha is None``.
             rng: Optional NumPy RNG for reproducibility in tests.
-            should_stop: Optional function asked after every simulation. The
-                search ends early when it returns ``True``, e.g. because
-                the time is up. At least one simulation always runs, so
-                there is always a move to play.
+            should_stop: Optional function called with the root after every
+                simulation. The search ends early when it returns ``True``,
+                e.g. because the time is up or :func:`is_decided`. At least
+                one simulation always runs, so there is always a move.
 
         Returns:
             The fully populated root :class:`Node`. Caller can read
@@ -453,7 +453,7 @@ class MCTS:
 
         for _ in range(num_simulations):
             self._simulate(root, root_fpu)
-            if should_stop is not None and should_stop():
+            if should_stop is not None and should_stop(root):
                 break
 
         return root
@@ -544,6 +544,18 @@ def visit_counts(root: Node) -> dict[MoveType, int]:
     at temperature 1).
     """
     return {move: edge.visit_count for move, edge in root.edges.items()}
+
+
+def is_decided(root: Node, remaining: float) -> bool:
+    """True if ``remaining`` more simulations cannot change the best move.
+
+    The best move is the most visited one. Each simulation adds one visit,
+    so if the leader is more than ``remaining`` visits ahead, the runner-up
+    cannot catch up even if it gets all of them. A single legal move is
+    always decided.
+    """
+    counts = sorted((e.visit_count for e in root.edges.values()), reverse=True)
+    return len(counts) < 2 or counts[0] - counts[1] > remaining
 
 
 def policy_target(root: Node, temperature: float = 1.0) -> dict[MoveType, float]:

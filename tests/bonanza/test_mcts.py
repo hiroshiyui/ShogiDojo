@@ -41,6 +41,7 @@ from shogi_dojo.bonanza.mcts import (
     Node,
     apply_dirichlet_noise,
     first_play_value,
+    is_decided,
     policy_target,
     puct_score,
     sample_move,
@@ -612,3 +613,35 @@ class TestSampleMove:
         node = Node(state="t", is_terminal=True, terminal_value=0.0)
         with pytest.raises(RuntimeError, match="no edges"):
             sample_move(node)
+
+
+class TestIsDecided:
+    @staticmethod
+    def _root(*visits):
+        root = Node(state=None)
+        root.edges = {i: Edge(prior=0.1, visit_count=n) for i, n in enumerate(visits)}
+        return root
+
+    @pytest.mark.parametrize("visits, remaining, expected", [
+        ((10, 4, 1), 5, True),       # 4 + 5 = 9 < 10
+        ((10, 4, 1), 6, False),      # 4 + 6 = 10: a tie is still possible
+        ((4, 10), 5, True),          # the order of the moves does not matter
+        ((3, 3), 0, False),          # a tie has no leader
+        ((1,), 1000, True),          # only one legal move
+    ])
+    def test_cases(self, visits, remaining, expected):
+        assert is_decided(self._root(*visits), remaining) is expected
+
+
+class TestShouldStop:
+    def test_gets_the_root_and_ends_the_search(self):
+        """The search stops as soon as the callback says so, but moves first."""
+        search = MCTS(
+            evaluate_fn=lambda s: ({"a": 0.5, "b": 0.5}, 0.0),
+            legal_moves_fn=lambda s: ["a", "b"],
+            apply_fn=lambda s, m: s + m,
+            is_terminal_fn=lambda s: (False, None),
+        )
+        root = search.search("", 50, should_stop=lambda r: r.total_visits >= 3)
+        assert root.total_visits == 3
+        assert search.search("", 50, should_stop=lambda r: True).total_visits == 1
