@@ -352,6 +352,27 @@ the optimizer, learning rate and epoch as well. With ``--val-fraction``, the
 loaded network is measured before training, and ``bonanza_best.pt`` is saved
 only if training improves on it.
 
+**Learning from a larger network (distillation).** A game record shows one
+move per position. A trained network can say how good it finds *every* legal
+move, and who is winning. With ``training.distill`` in the config, a small
+network (the student) learns from those answers of a large one (the teacher),
+mixed with the real moves and results:
+
+```bash
+python train_bonanza.py --config configs/bonanza/v2_distill.yaml \
+    --init-from checkpoints/bonanza_v2/bonanza_best.pt \
+    --packed data/packed/wdoor_2026b --val-fraction 0.04
+```
+
+The aim is much of v3's skill at v2's speed, for phones. On an RTX 3060 this
+trains ~4,500 positions per second, because the teacher has to answer too
+(v2 alone: ~8,500).
+
+**Neither fine-tuning nor distillation has given a stronger network so far.**
+Both predicted held-out moves better, but did not win their matches. The
+numbers are in ``doc/TODO.md`` under "v3 follow-ups". Judge a new network by
+matches, not only by move accuracy.
+
 **Training on strong games only.** ``train_bonanza.py --packed DIR
 --min-rating 3000`` trains only on games where *both* players are rated
 3000 or more; unrated games are left out. The shards on disk do not change,
@@ -507,9 +528,10 @@ overfitting. Early in epoch 4, though, training accuracy was already
 ~0.4 points above the last held-out score, which v2 never showed. An even
 larger network may need more games rather than more epochs.
 
-**Strength is not measured yet.** Better move prediction should help, but
-v3 needs ~9.0 ms per position on a PC CPU (2 threads) against ~2.7 ms for
-v2, so with equal thinking time it searches fewer positions.
+**At equal thinking time, v3 is weaker than v2 in short searches.** v3 needs
+~9.0 ms per position on a PC CPU (2 threads) against ~2.7 ms for v2, so it
+searches fewer positions. With 60 simulations against v2's 200 it won 73 games,
+lost 126 and drew 5 (about −92 Elo). Equal simulations were not tested.
 
 ``bonanza_v3.onnx`` is the epoch 4 network, the best on held-out games,
 stored in half precision (20 MB instead of 40 MB). On 8,000 held-out

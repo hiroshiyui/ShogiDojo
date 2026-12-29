@@ -20,6 +20,8 @@ Coverage goals:
     only for an improvement.
   - eval_weight: target mixing, missing evaluations, validation against
     real results, and a clear error for data without evaluations.
+  - distill: loss against the teacher's answers, a teacher that never
+    changes and is not saved, validation against real moves and results.
   - log_every_steps progress logging.
   - PackedDataset.split / shard_ids subsets.
   - train_bonanza.py --val-fraction and --init-from; configs/bonanza/v2.yaml,
@@ -38,6 +40,7 @@ import yaml
 
 from shogi_dojo.bonanza.annotations import MISSING
 from shogi_dojo.bonanza.dataset import StreamingSupervisedDataset
+from shogi_dojo.bonanza.network import AlphaZeroNetwork, architecture_from_state_dict
 from shogi_dojo.bonanza.packed import PackedDataset, preprocess_csa_files
 from shogi_dojo.bonanza.trainer import (
     BonanzaTrainer,
@@ -515,6 +518,77 @@ class TestEvalWeight:
             BonanzaTrainer(_cfg(tmp_path, eval_weight=0.5)).train(ds)
 
 
+class TestDistill:
+    @pytest.fixture
+    def teacher(self, tmp_path):
+        """A network of another size than the student."""
+        net = AlphaZeroNetwork(num_blocks=2, num_filters=16, value_head_hidden=8)
+        path = tmp_path / "teacher.pt"
+        torch.save({"model_state_dict": net.state_dict()}, path)
+        return str(path)
+
+    def _trainer(self, tmp_path, teacher, weight, **training):
+        return BonanzaTrainer(_cfg(
+            tmp_path / "ckpt", distill={"teacher": teacher, "weight": weight}, **training,
+        ))
+
+    def _batch(self, packed_dir):
+        ds = PackedDataset(packed_dir)
+        return ds.__getitems__(list(range(4)))
+
+    def test_losses_match_the_formula(self, tmp_path, packed_dir, teacher):
+        batch = self._batch(packed_dir)
+        trainer = self._trainer(tmp_path, teacher, 0.7)
+        trainer.network.eval()
+        with torch.no_grad():
+            hard = trainer._forward_losses(batch)
+            mixed = trainer._forward_losses(batch, distill_weight=0.7)
+            inputs = batch["input"].to(trainer.device)
+            masks = batch["legal_mask"].to(trainer.device)
+            logits, value = trainer.network(inputs)
+            t_logits, t_value = trainer.teacher(inputs)
+        soft = torch.stack([      # one position at a time, legal moves only
+            -(t[m].softmax(0) * s[m].log_softmax(0)).sum()
+            for t, s, m in zip(t_logits, logits, masks)
+        ]).mean()
+        assert mixed[1].item() == pytest.approx(0.3 * hard[1].item() + 0.7 * soft.item(), rel=1e-4)
+        target = 0.3 * batch["value_target"].to(trainer.device) + 0.7 * t_value.squeeze(-1)
+        assert mixed[2].item() == pytest.approx(((value.squeeze(-1) - target) ** 2).mean().item(), rel=1e-4)
+
+    def test_teacher_is_frozen_and_not_saved(self, tmp_path, packed_dir, teacher):
+        trainer = self._trainer(tmp_path, teacher, 0.7)
+        trainer.train(PackedDataset(packed_dir))
+        saved = torch.load(teacher, weights_only=True)["model_state_dict"]
+        # Includes the BatchNorm statistics, which change in training mode.
+        for name, value in trainer.teacher.state_dict().items():
+            assert torch.equal(value.cpu(), saved[name]), name
+        ckpt = torch.load(tmp_path / "ckpt" / "bonanza_epoch_0002.pt", weights_only=True)
+        assert ckpt["model_state_dict"].keys() == trainer.network.state_dict().keys()
+        # The checkpoint holds the student's size, not the teacher's.
+        assert architecture_from_state_dict(ckpt["model_state_dict"])["num_filters"] == 8
+
+    def test_student_moves_towards_the_teacher(self, tmp_path, packed_dir, teacher):
+        batch = self._batch(packed_dir)
+        trainer = self._trainer(tmp_path, teacher, 1.0, epochs=15, lr=1e-2)
+        trainer.network.eval()
+        before = trainer._forward_losses(batch, distill_weight=1.0)[1].item()
+        trainer.train(PackedDataset(packed_dir))
+        trainer.network.eval()
+        assert trainer._forward_losses(batch, distill_weight=1.0)[1].item() < before
+
+    def test_validation_ignores_the_teacher(self, tmp_path, packed_dir, teacher):
+        ds = PackedDataset(packed_dir)
+        trainer = self._trainer(tmp_path, teacher, 0.7)
+        plain = BonanzaTrainer(_cfg(tmp_path / "plain"))
+        plain.network.load_state_dict(trainer.network.state_dict())
+        assert trainer.evaluate(ds) == pytest.approx(plain.evaluate(ds))
+
+    @pytest.mark.parametrize("weight", [-0.1, 1.5])
+    def test_bad_weight(self, tmp_path, teacher, weight):
+        with pytest.raises(ValueError, match="distill.weight"):
+            self._trainer(tmp_path, teacher, weight)
+
+
 def test_log_every_steps(tmp_path, packed_dir, caplog):
     ds = PackedDataset(packed_dir)
     with caplog.at_level(logging.INFO, logger="shogi_dojo.bonanza.trainer"):
@@ -678,6 +752,16 @@ class TestCliAndConfig:
         assert tune["model"] == v3["model"]
         assert tune["training"]["lr"] < v3["training"]["lr"]
         assert tune["training"]["checkpoint_dir"] != v3["training"]["checkpoint_dir"]
+
+    def test_v2_distill_config_fits_v2(self):
+        configs = {}
+        for name in ("v2", "v2_distill"):
+            with open(f"{_REPO_ROOT}/configs/bonanza/{name}.yaml") as f:
+                configs[name] = yaml.safe_load(f)
+        v2, distill = configs["v2"], configs["v2_distill"]
+        assert distill["model"] == v2["model"]
+        assert distill["training"]["checkpoint_dir"] != v2["training"]["checkpoint_dir"]
+        assert 0 < distill["training"]["distill"]["weight"] <= 1
 
     def test_init_from_flag(self, tmp_path, packed_dir, monkeypatch):
         cfg_path = tmp_path / "cfg.yaml"

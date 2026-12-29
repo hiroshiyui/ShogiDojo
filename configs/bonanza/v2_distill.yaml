@@ -1,0 +1,60 @@
+# =============================================================================
+# Bonanza Method — a v2-sized network that learns from v3 (distillation)
+# =============================================================================
+# v3 predicts moves better than v2, but takes ~3.3 times as long per position.
+# At equal thinking time v2 beat it 126-73, so a phone is better off with a
+# small network. This config tries to give the small network v3's knowledge.
+#
+# Normal training shows only the one move that was played. Here the large
+# network (the "teacher") also says how good it finds *every* legal move and
+# who is winning, and the small one (the "student") copies that. "Three moves
+# are fine here, and this one is a little better" teaches more than "this move
+# was played".
+#
+#   python train_bonanza.py --config configs/bonanza/v2_distill.yaml \
+#       --init-from checkpoints/bonanza_v2/bonanza_best.pt \
+#       --packed data/packed/wdoor_2026b --val-fraction 0.04
+#
+# Result (2026-12-30): better move accuracy than v2 (53.55% against 52.29%), but
+# no sign of stronger play: 85 wins, 96 losses, 9 draws. See doc/TODO.md.
+#
+# Validation always compares with the real moves and results, so its numbers
+# can be compared with other runs on the same data. The training loss cannot.
+# =============================================================================
+
+model:            # must be the same as in v2.yaml
+  num_blocks: 10
+  num_filters: 128
+  value_head_hidden: 128
+
+training:
+  epochs: 1
+  batch_size: 1024
+  num_workers: 4
+  pin_memory: true
+  amp: true
+
+  distill:
+    # The large network. Its size is read from the file.
+    teacher: "checkpoints/bonanza_v3/bonanza_best_weights.pt"
+    # Share of the teacher in both targets, 0 to 1. The rest is the move that
+    # was played and the real result, which correct the teacher's mistakes.
+    weight: 0.7
+
+  # Lower than v2's 1.0e-3, because we start from trained weights, but higher
+  # than for plain fine-tuning: the student has to change more.
+  optimizer: adamw
+  lr: 3.0e-4
+  weight_decay: 1.0e-2
+  lr_schedule:
+    type: cosine
+    warmup_steps: 500
+    min_lr_ratio: 0.01
+
+  lambda_value: 0.5
+  eval_weight: 0.0
+
+  checkpoint_dir: "checkpoints/bonanza_v2_distill"
+  save_every: 1
+  save_every_steps: 5000
+  log_every_steps: 500

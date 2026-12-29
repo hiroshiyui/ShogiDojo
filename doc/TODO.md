@@ -2,26 +2,18 @@
 
 ## Open — Training and strength
 
-Suggested order: measure v3 against v2, fine-tune on the newer games,
-improve the search, then expert iteration (see "Beyond Bonanza" below).
+Suggested order: improve the search, then expert iteration (see "Beyond
+Bonanza" below).
 
 - [ ] **Finite Elo estimate for v2.** v2 beat v1 208–0, so v1 is too
   weak a reference to measure v2 (only a lower bound of ~+735 Elo).
   Re-run against a closer opponent (v3, or a v2 checkpoint from epoch
   1) and/or at `--temperature 0.5` so games differ, and report Elo with
   a confidence interval.
-- [ ] **Measure v3's playing strength against v2.** v3 predicts moves
-  better (56.43% against 54.33%) but takes ~3.3× as long per position on
-  a CPU. Play one match with equal simulations and one with equal
-  thinking time, and time `bonanza_v3.onnx` on a real phone.
 - [ ] **Get a Floodgate rating for v3.** Let it play there through ShogiHome
   and `shogidojo-v3.sh` (steps in `doc/bonanza/Network_and_Search.md`
   section 6). Alternative without the server: `match_usi.py` against an
   engine with a known rating, e.g. gikou at depths 1 to 7.
-- [ ] **Fine-tune v3 on the newer 2026 games.** `--init-from` and
-  `configs/bonanza/v3_finetune.yaml` are ready (~70 min). Measure v2 and v3
-  on held-out 2026 games too: neither has seen them. Accept the result only
-  if it also wins a match against v3.
 - [ ] **Do engine evaluations improve play?** *(uncertain)* With
   `eval_weight` at 0.5 or 1.0, v2 predicted results *worse* (see "Engine
   evaluations in the value target" below), so expect little. Still unknown:
@@ -33,13 +25,11 @@ improve the search, then expert iteration (see "Beyond Bonanza" below).
   not stronger in short searches (see `doc/bonanza/Network_and_Search.md`
   section 5), so it is off by default. Try a milder virtual loss and long
   searches. Expert iteration needs the speed.
-- [ ] **Distil v3 into a v2-sized network.** Train a 10×128 network to
-  copy v3's move probabilities and values instead of only the recorded
-  move. Aim: much of v3's skill at v2's speed, for the mobile app.
 - [ ] **Train with the newer 2026 games.** `--packed` accepts several
   folders, so `wdoor_2026b` can be added to `wdoor_all_v2` while keeping
   v3's validation games. It adds only ~7% more games, so combine it with
-  another change, such as the fine-tuning above.
+  another change. Fine-tuning v3 on them alone did not make it stronger (see
+  "v3 follow-ups" below).
 - [ ] **Filter training games by player rating** *(low priority)*. Version
   2 shards store the ratings and `train_bonanza.py --min-rating N`
   filters by them; what is missing is a training run that measures the
@@ -140,3 +130,39 @@ The loss was worse at every stage of the game, most around moves 21–40,
 and rescaling the network's values did not remove it. `eval_weight` stays
 at 0. Not covered: weights below 0.5, training from scratch, and playing
 strength (no matches were played).
+
+### v3 follow-ups: strength, fine-tuning, distillation — Done, not adopted (2026-12-30)
+
+Three questions about v3, each answered with a match. Elo is from the first
+network's side, with a 95% interval; an interval that includes 0 means the
+match does not show which one is stronger.
+
+| Match | Wins–losses–draws | Elo difference |
+|---|---|---|
+| v3 (60 simulations) vs v2 (200), about equal thinking time | 73–126–5 | −92 (−143 to −45) |
+| Fine-tuned v3 vs v3 | 95–103–6 | −14 (−61 to +33) |
+| v2 taught by v3 vs v2, 200 simulations each | 85–96–9 | −20 (−69 to +28) |
+
+Move accuracy and value error on held-out 2026 games, which v2 and v3 have
+never seen:
+
+| Network | Move accuracy | Value MSE (lower is better) |
+|---|---|---|
+| v2 | 52.29% | 0.5839 |
+| v2 taught by v3 | 53.55% | 0.5555 |
+| v3 | 54.12% | 0.5597 |
+| Fine-tuned v3 | 56.42% | 0.5270 |
+
+- **v3 against v2:** v3 takes ~3.3× as long per position (~65 ms against
+  ~20 ms on a Nokia G50), and in short searches that costs more than its
+  better predictions gain. With equal simulations it was not tested.
+- **Fine-tuning** (`configs/bonanza/v3_finetune.yaml`): much better
+  predictions, but no sign of stronger play, so v3 stays the main network.
+- **Distillation** (`configs/bonanza/v2_distill.yaml`): one pass over the
+  2026 games. It predicts better than v2, but there is no sign of stronger
+  play. The match was stopped after 190 of 304 planned games. Not tested:
+  the same training without a teacher, so the better predictions may come
+  from the new games alone, and a run on the full archive.
+
+**Lesson:** better move prediction did not mean stronger play. Always decide
+by a match.

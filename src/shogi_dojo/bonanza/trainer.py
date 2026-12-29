@@ -23,6 +23,8 @@ checkpoints behave exactly as before):
 - **Engine evaluations as value targets** (``training.eval_weight``) —
   train the value head on a mix of the game result and the evaluation
   written in the game file. See :func:`blend_value_target`.
+- **Distillation** (``training.distill``) — also learn from the answers of
+  a larger, already trained network. See :meth:`BonanzaTrainer._load_teacher`.
 - **Validation** — pass ``val_dataset`` to :meth:`BonanzaTrainer.train`
   to measure held-out loss/accuracy after every epoch and keep the best
   model in ``bonanza_best.pt``.
@@ -206,8 +208,9 @@ class BonanzaTrainer:
       ``lambda_value``, ``checkpoint_dir``, ``save_every``, and the
       optional ``save_every_steps``, ``num_workers``, ``pin_memory``,
       ``optimizer``, ``amp``, ``lr_schedule``, ``log_every_steps``,
-      ``eval_weight``.
-      See ``configs/bonanza/v2.yaml`` for every key with comments.
+      ``eval_weight``, ``distill``.
+      See ``configs/bonanza/v2.yaml`` for the keys with comments, and
+      ``configs/bonanza/v2_distill.yaml`` for ``distill``.
 
     The dataset is passed to :meth:`train` rather than configured in
     the YAML, so the same trainer can be reused across different game
@@ -241,6 +244,12 @@ class BonanzaTrainer:
         self.eval_weight = float(train_cfg.get("eval_weight", 0.0))
         if not 0.0 <= self.eval_weight <= 1.0:
             raise ValueError(f"training.eval_weight must be in [0, 1], got {self.eval_weight}")
+        # Distillation: a larger network to learn from, and its share of the
+        # targets (0 = off, the default).
+        self.teacher: Optional[AlphaZeroNetwork] = None
+        self.distill_weight = 0.0
+        if train_cfg.get("distill"):
+            self._load_teacher(train_cfg["distill"])
         self.checkpoint_dir = train_cfg["checkpoint_dir"]
         self.save_every = train_cfg.get("save_every", 10)
 
@@ -329,6 +338,32 @@ class BonanzaTrainer:
         if name == "sgd":
             return torch.optim.SGD(params, lr=lr, weight_decay=wd, momentum=0.9, nesterov=True)
         raise ValueError(f"training.optimizer must be one of {OPTIMIZERS}, got {name!r}")
+
+    def _load_teacher(self, distill_cfg: dict) -> None:
+        """Load the network to learn from (knowledge distillation).
+
+        A game record shows one move per position. The teacher gives a
+        probability for every legal move and its own estimate of who wins,
+        which tells the smaller network much more about each position.
+        With ``w = distill.weight`` the targets become::
+
+            policy: (1 - w) * played move + w * teacher's probabilities
+            value:  (1 - w) * game result + w * teacher's value
+
+        The teacher is only asked, never trained, and is not part of our
+        checkpoints. Its size is read from the file.
+        """
+        self.distill_weight = float(distill_cfg["weight"])
+        if not 0.0 <= self.distill_weight <= 1.0:
+            raise ValueError(
+                f"training.distill.weight must be in [0, 1], got {self.distill_weight}"
+            )
+        path = distill_cfg["teacher"]
+        weights = torch.load(path, map_location=self.device, weights_only=True)["model_state_dict"]
+        self.teacher = AlphaZeroNetwork(**architecture_from_state_dict(weights)).to(self.device)
+        self.teacher.load_state_dict(weights)
+        self.teacher.eval().requires_grad_(False)
+        logger.info("Learning from the teacher %s (weight %.2f)", path, self.distill_weight)
 
     def init_from(self, checkpoint_path: str) -> None:
         """Start a *new* run from the weights of a trained network.
@@ -453,11 +488,12 @@ class BonanzaTrainer:
         )
 
     def _forward_losses(
-        self, batch: dict, eval_weight: float = 0.0,
+        self, batch: dict, eval_weight: float = 0.0, distill_weight: float = 0.0,
     ) -> tuple[torch.Tensor, ...]:
         """Move a batch to the device and compute (loss, policy, value, n_correct, n).
 
-        ``eval_weight`` > 0 mixes engine evaluations into the value target.
+        ``eval_weight`` > 0 mixes engine evaluations into the value target,
+        ``distill_weight`` > 0 the teacher's answers into both targets.
         """
         # non_blocking=True lets the GPU transfer overlap with the
         # just-completed step's compute. Only effective when pin_memory
@@ -483,6 +519,9 @@ class BonanzaTrainer:
         # terms is more accurate in float32.
         with torch.autocast(device_type=self.device.type, dtype=torch.float16, enabled=self.amp):
             policy_logits, value = self.network(inputs)
+            if distill_weight > 0:
+                with torch.no_grad():
+                    teacher_logits, teacher_value = self.teacher(inputs)
 
         # Policy loss: cross-entropy with legal-move masking. Flatten the
         # (B, 139, 9, 9) logits to (B, 11259), apply masked log-softmax,
@@ -490,6 +529,16 @@ class BonanzaTrainer:
         log_probs = masked_log_softmax(policy_logits.float(), masks)
         flat_log_probs = log_probs.view(inputs.size(0), -1)
         policy_loss = F.nll_loss(flat_log_probs, targets)
+        if distill_weight > 0:
+            # Cross-entropy against the teacher's probabilities, i.e. against
+            # many moves at once instead of a single one.
+            teacher_probs = masked_log_softmax(teacher_logits.float(), masks).exp()
+            soft_loss = -(teacher_probs * log_probs).flatten(1).sum(dim=1).mean()
+            policy_loss = (1 - distill_weight) * policy_loss + distill_weight * soft_loss
+            value_targets = (
+                (1 - distill_weight) * value_targets
+                + distill_weight * teacher_value.float().squeeze(-1)
+            )
 
         # Value loss: MSE against the game outcome (or the mixed target).
         value_loss = F.mse_loss(value.float().squeeze(-1), value_targets)
@@ -503,8 +552,8 @@ class BonanzaTrainer:
         """Average loss and top-1 accuracy over ``dataset`` without training.
 
         The value loss is always measured against the real game results,
-        also when training with ``eval_weight``. That keeps runs with
-        different weights comparable.
+        also when training with ``eval_weight`` or ``distill``, and the
+        policy loss against the real moves. That keeps runs comparable.
 
         Returns:
             Dict with ``loss``, ``policy_loss``, ``value_loss``,
@@ -628,7 +677,7 @@ class BonanzaTrainer:
             self.network.train()
             for batch in loader:
                 loss, policy_loss, value_loss, n_correct, b = self._forward_losses(
-                    batch, eval_weight=self.eval_weight,
+                    batch, eval_weight=self.eval_weight, distill_weight=self.distill_weight,
                 )
 
                 self.optimizer.zero_grad(set_to_none=True)
