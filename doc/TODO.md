@@ -2,6 +2,9 @@
 
 ## Open — Training and strength
 
+Suggested order: measure v3 against v2, fine-tune with evaluations,
+improve the search, then expert iteration (see "Beyond Bonanza" below).
+
 - [ ] **Finite Elo estimate for v2.** v2 beat v1 208–0, so v1 is too
   weak a reference to measure v2 (only a lower bound of ~+735 Elo).
   Re-run against a closer opponent (v3, or a v2 checkpoint from epoch
@@ -11,6 +14,25 @@
   better (56.43% against 54.33%) but takes ~3.3× as long per position on
   a CPU. Play one match with equal simulations and one with equal
   thinking time, and time `bonanza_v3.onnx` on a real phone.
+- [ ] **Fine-tune v3 with engine evaluations.** v3 was trained with
+  `eval_weight: 0.0`, so its value head learned only from game results.
+  Those are noisy: one late blunder marks every earlier position of that
+  game as lost. 86% of the packed positions have an engine evaluation.
+  Train ~1 more epoch (~18 h) from `bonanza_best_weights.pt` with
+  `eval_weight` around 0.5 and a low learning rate. Needs a new option to
+  start from saved weights (`--resume` also wants the optimizer state).
+  Judge it by matches against v3: validation uses real results, so its
+  loss may barely move even if play improves.
+- [ ] **Improve the search.** Evaluate leaf positions in batches, tune
+  the exploration settings (`c_puct`, `fpu_reduction`), and add a mate
+  solver (詰み探索). Helps every network without retraining, and fast
+  batched search is needed for expert iteration.
+- [ ] **Distil v3 into a v2-sized network.** Train a 10×128 network to
+  copy v3's move probabilities and values instead of only the recorded
+  move. Aim: much of v3's skill at v2's speed, for the mobile app.
+- [ ] **Train on several packed folders.** `--packed` takes one folder,
+  so the newer 2026 games (`wdoor_2026b`) cannot be combined with
+  `wdoor_all_v2` yet. Keep v3's validation shards so results compare.
 - [ ] **Filter training games by player rating** *(low priority)*. Version
   2 shards store the ratings and `train_bonanza.py --min-rating N`
   filters by them; what is missing is a training run that measures the
@@ -20,6 +42,19 @@
   the data, but Shogi's starting position is not mirror-symmetric
   (rook and bishop swap sides), so mirrored games are legal but come
   from a different opening. Measure whether it helps before adopting.
+
+## Open — Beyond Bonanza
+
+- [ ] **Expert iteration (AlphaZero-style), starting from v3.** v3 plays
+  itself using search; a new network then learns the search's move choices
+  and the results; repeat. Unlike learning from records, this can go
+  beyond the recorded games, and it is far cheaper than starting from
+  random play. Needs the batched search above first.
+- [ ] **NNUE with alpha-beta search** *(large project)*. A small network
+  that is very fast on a CPU, so it may suit phones best. Needs a new
+  engine and trainer. Possible data: the MIT-licensed
+  [Suisho5 depth-9 positions](https://huggingface.co/datasets/nodchip/shogi_suisho5_depth9)
+  (YaneuraOu PackedSfenValue format).
 - [ ] **Transformer trunk** *(research idea)*. Replace the convolutional
   trunk with attention over board squares and hand pieces. Drops fit
   attention naturally, since a piece in hand can go almost anywhere.
