@@ -18,4 +18,4 @@ python=virtualenv/bin/python
 # "$@" passes on extra arguments, e.g.:  shogidojo-v3.sh --device cpu
 exec "$python" scripts/bonanza/usi_engine.py \
     --checkpoint checkpoints/bonanza_v3/bonanza_best_weights.pt \
-    --name ShogiDojo-v3 --device auto --simulations 20000 "$@"
+    --name SeiShinShogi-model-v3 --device auto --simulations 20000 "$@"

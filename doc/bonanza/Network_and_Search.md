@@ -388,7 +388,7 @@ extra code is needed. Its connection settings (checked on 2026-12-29):
 | Setting | Value |
 |---|---|
 | Host, port | `wdoor.c.u-tokyo.ac.jp`, `4081` |
-| ID | Any name no other program uses, e.g. `ShogiDojo-v3`; no registration |
+| ID | Any name no other program uses, e.g. `SeiShinShogi-model-v3`; no registration |
 | Password | `floodgate-300-10F,trip`, with `trip` replaced by your own text |
 
 - **Never use a real password as `trip`.** It is sent unencrypted. Its only

@@ -400,7 +400,7 @@ class TestScripts:
         )
         assert done.returncode == 0, done.stderr
         lines = done.stdout.splitlines()
-        assert lines[0] == "id name ShogiDojo-v3"
+        assert lines[0] == "id name SeiShinShogi-model-v3"
         assert "Simulations type spin default 7 " in done.stdout   # "$@" is passed on
         assert lines[-1] == "usiok"
 
