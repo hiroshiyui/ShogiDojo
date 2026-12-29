@@ -28,6 +28,7 @@ import pickle
 import shutil
 import signal
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -302,7 +303,9 @@ class TestPreprocess:
 _REAL_BUILD_SHARD = packed_module._build_shard
 # "<marker dir>|<shard id>|<mode>", mode one of:
 #   once        die before building the shard, the first time only
-#   always      die before building the shard, every time
+#   always      wait until every earlier shard is on disk, then die, every
+#               time (a crash also kills the shards being built next to it,
+#               so without the wait a busy computer may never finish them)
 #   after_write build and write the shard completely, then die before
 #               returning — the finished shard is on disk but its result
 #               message is lost (a real race when a crash breaks the pool)
@@ -319,6 +322,11 @@ def _crashing_build_shard(task: tuple) -> dict:
         _REAL_BUILD_SHARD(task)
         marker.touch()
         os._exit(1)
+    if mode == "always":
+        earlier = [Path(task[2]) / f"shard_{i:05d}" / "meta.json" for i in range(task[0])]
+        deadline = time.monotonic() + 20   # well below hang_guard's 60 s
+        while time.monotonic() < deadline and not all(m.exists() for m in earlier):
+            time.sleep(0.01)
     if mode == "always" or not marker.exists():
         marker.touch()
         os._exit(1)
