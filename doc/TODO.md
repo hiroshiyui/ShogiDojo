@@ -12,8 +12,10 @@
   a CPU. Play one match with equal simulations and one with equal
   thinking time, and time `bonanza_v3.onnx` on a real phone.
 - [ ] **Filter training games by player rating** *(low priority)*. Version
-  2 shards store the ratings, but v2's move accuracy is similar for
-  movers rated 1500 to 4000+, so little gain is expected.
+  2 shards store the ratings and `train_bonanza.py --min-rating N`
+  filters by them; what is missing is a training run that measures the
+  effect. v2's move accuracy is similar for movers rated 1500 to 4000+,
+  so little gain is expected.
 - [ ] **Investigate data augmentation.** A left-right mirror doubles
   the data, but Shogi's starting position is not mirror-symmetric
   (rook and bishop swap sides), so mirrored games are legal but come

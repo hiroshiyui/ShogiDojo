@@ -798,7 +798,12 @@ class PackedDataset(Dataset):
                             num_workers=4, collate_fn=ds.collate_fn)
     """
 
-    def __init__(self, root: str | Path, shard_ids: Optional[list[int]] = None):
+    def __init__(
+        self,
+        root: str | Path,
+        shard_ids: Optional[list[int]] = None,
+        min_rating: Optional[int] = None,
+    ):
         """Open a packed dataset.
 
         Args:
@@ -806,8 +811,14 @@ class PackedDataset(Dataset):
             shard_ids: Optional subset of shard numbers to use (the
                 ``NNNNN`` in ``shard_NNNNN``). ``None`` uses every shard.
                 Mostly used through :meth:`split`.
+            min_rating: Keep only games where *both* players are rated at
+                least this much. Games with an unknown rating are left out
+                too. ``None`` keeps every game. Needs version 2 shards. The
+                files on disk do not change, so any threshold can be tried
+                without preprocessing again.
         """
         self.root = Path(root)
+        self.min_rating = min_rating
         config_path = self.root / CONFIG_FILE
         if not config_path.exists():
             raise FileNotFoundError(f"{config_path} not found — is {self.root} a packed dataset?")
@@ -847,8 +858,44 @@ class PackedDataset(Dataset):
         self._starts = np.zeros(len(sizes) + 1, dtype=np.int64)
         np.cumsum(sizes, out=self._starts[1:])
 
+        # Row selection: None means "every row". See _select_rated_rows.
+        self._rows: Optional[list[np.ndarray]] = None
+        if min_rating is not None:
+            if not self.has_annotations:
+                raise ValueError(
+                    f"min_rating needs player ratings, but {self.root} is a version 1 "
+                    "dataset. Convert it with scripts/bonanza/upgrade_packed.py."
+                )
+            self._select_rated_rows(min_rating)
+
         # Opened lazily (per process) — see __getstate__.
         self._shards: Optional[list[dict[str, np.ndarray]]] = None
+
+    def _select_rated_rows(self, min_rating: int) -> None:
+        """Keep only positions from games where both players are strong enough.
+
+        For each shard we remember the row numbers that pass. Index ``i`` of
+        the dataset then means "the i-th row that passed", so everything
+        else (shuffling, batching, resuming) works as if the other rows did
+        not exist. Row numbers are int32: 4 bytes per kept position, about
+        0.4 GB of memory per 100M positions.
+        """
+        self._rows = []
+        for d in self._shard_dirs:
+            own = np.load(d / "rating_own.npy")
+            opp = np.load(d / "rating_opp.npy")
+            # MISSING is the smallest int16, so check it separately: a
+            # negative min_rating must not let unrated games through.
+            rated = (own != MISSING) & (opp != MISSING)
+            keep = rated & (np.minimum(own, opp) >= min_rating)
+            self._rows.append(np.nonzero(keep)[0].astype(np.int32))
+        # Shards where nothing passed stay in the list with zero rows, so
+        # split() picks the same validation shards with or without a filter.
+        np.cumsum([len(r) for r in self._rows], out=self._starts[1:])
+        if self._starts[-1] == 0:
+            raise ValueError(
+                f"No game in {self.root} has both players rated {min_rating} or more."
+            )
 
     @property
     def num_shards(self) -> int:
@@ -887,7 +934,10 @@ class PackedDataset(Dataset):
         rng = np.random.default_rng(seed)
         val_ids = sorted(int(i) for i in rng.choice(ids, size=n_val, replace=False))
         train_ids = [i for i in ids if i not in set(val_ids)]
-        return PackedDataset(self.root, train_ids), PackedDataset(self.root, val_ids)
+        return (
+            PackedDataset(self.root, train_ids, self.min_rating),
+            PackedDataset(self.root, val_ids, self.min_rating),
+        )
 
     def __len__(self) -> int:
         return int(self._starts[-1])
@@ -931,6 +981,8 @@ class PackedDataset(Dataset):
         for s in np.unique(shard_of):
             pos = np.nonzero(shard_of == s)[0]         # positions within the batch
             local = idx[pos] - self._starts[s]         # row numbers within shard s
+            if self._rows is not None:
+                local = self._rows[s][local]           # i-th kept row -> real row
             arr = shards[s]
             planes[pos] = arr["planes"][local]
             scalars[pos] = arr["scalars"][local]

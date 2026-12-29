@@ -322,6 +322,15 @@ moved was declared the loser. Version 1 had assumed that the side to move
 resigned. The new labels follow the server, but such a result does not
 always reflect the position: the last evaluation often favours the loser.
 
+**Training on strong games only.** ``train_bonanza.py --packed DIR
+--min-rating 3000`` trains only on games where *both* players are rated
+3000 or more; unrated games are left out. The shards on disk do not change,
+so you can try several thresholds without preprocessing again. The filter
+applies to the training side only: with ``--val-fraction``, validation still
+uses every held-out game, so its accuracy stays comparable with unfiltered
+runs. Do not expect too much: v2's move accuracy was similar for movers
+rated 1500 to 4000+, and a filter leaves fewer games to learn from.
+
 Version 1 datasets stay readable. To convert one, extract the CSA files
 (see "Data Sources" below) and run:
 
@@ -624,8 +633,17 @@ Common sources include:
   | v2, v3 | all 16 | 1,571,095 | 188.4M with `--min-ply 1` |
 
   Most games are engine-vs-engine; many involve strong human players
-  as well. Good for bootstrapping — filter by player rating if
-  targeting pro-level play.
+  as well. Good for bootstrapping — filter by player rating
+  (``--min-rating``, see above) if targeting strong play.
+
+  **Newer games.** The server's own
+  [download page](https://wdoor.c.u-tokyo.ac.jp/shogi/docs/archive) is
+  updated more often than the GitHub release. Its `wdoor2026.7z` of
+  2026-12-29 has 146,234 games, 108,337 more than the release. Of those,
+  2,815 have no recorded result (interrupted, or still being played);
+  leave such files out, because they would be labelled as draws. The page
+  also offers 2008–2010, which we do not use: a sample of those games had
+  no player ratings.
 
   Download, extract and preprocess the full archive:
 

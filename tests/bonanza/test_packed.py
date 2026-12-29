@@ -16,6 +16,8 @@ Coverage goals:
     boundaries, out-of-range errors, version/config checks, ignores
     half-written .tmp shards, pickling drops memmaps, DataLoader with
     worker processes.
+  - PackedDataset(min_rating=...): keeps exactly the games where both
+    players are rated high enough, in every access path.
   - BonanzaTrainer trains on a PackedDataset.
   - scripts/bonanza/preprocess_kifu.py CLI and train_bonanza.py --packed.
 """
@@ -510,6 +512,79 @@ class TestPackedDataset:
 
 
 # ---------------------------------------------------------------------------
+# Rating filter
+# ---------------------------------------------------------------------------
+
+# (black, white) ratings of six games, two per shard. None = unrated.
+_RATINGS = [(3500, 3400), (3500, 2000), (2000, 3500), (3000, 3000), (None, 3900), (1500, 1400)]
+
+
+@pytest.fixture
+def rated(tmp_path):
+    """A 3-shard dataset with ratings, plus each game's reference samples."""
+    files = _write_games(tmp_path, len(_RATINGS))
+    for path, rates in zip(files, _RATINGS):
+        lines = [
+            f"'{side}_rate:p+0:{rate}.0\n"
+            for side, rate in zip(("black", "white"), rates) if rate is not None
+        ]
+        text = Path(path).read_text()
+        Path(path).write_text(text.replace("V2.2\n", "V2.2\n" + "".join(lines), 1))
+    out = tmp_path / "rated"
+    preprocess_csa_files(files, out, files_per_shard=2)
+    return out, [_replay_all([f]) for f in files]
+
+
+class TestMinRating:
+    def test_keeps_only_games_where_both_players_qualify(self, rated):
+        out, games = rated
+        ds = PackedDataset(out, min_rating=3000)   # 3000 itself is included
+        ref = games[0] + games[3]
+        assert len(ds) == len(ref)
+        idx = np.random.default_rng(0).permutation(len(ds)).tolist()
+        batch = ds.__getitems__(idx)
+        for pos, i in enumerate(idx):
+            _assert_sample_equal({k: v[pos] for k, v in batch.items()}, ref[i])
+        assert (batch["rating_own"] >= 3000).all()
+        assert (batch["rating_opp"] >= 3000).all()
+
+    def test_unrated_games_never_pass(self, rated):
+        out, games = rated
+        expected = sum(len(g) for g, r in zip(games, _RATINGS) if None not in r)
+        assert len(PackedDataset(out, min_rating=-32768)) == expected
+
+    def test_no_filter_keeps_everything(self, rated):
+        out, games = rated
+        assert len(PackedDataset(out)) == sum(len(g) for g in games)
+
+    def test_nothing_left_raises(self, rated):
+        with pytest.raises(ValueError, match="both players rated 9000"):
+            PackedDataset(rated[0], min_rating=9000)
+
+    def test_version_1_is_refused(self, rated):
+        out, _ = rated
+        cfg = json.loads((out / CONFIG_FILE).read_text())
+        cfg["format_version"] = 1
+        (out / CONFIG_FILE).write_text(json.dumps(cfg))
+        with pytest.raises(ValueError, match="upgrade_packed"):
+            PackedDataset(out, min_rating=3000)
+
+    def test_split_uses_the_same_shards_and_keeps_the_filter(self, rated):
+        out, _ = rated
+        plain = PackedDataset(out)
+        filtered = PackedDataset(out, min_rating=1000)
+        assert filtered.shard_ids == plain.shard_ids
+        for a, b in zip(plain.split(0.34), filtered.split(0.34)):
+            assert a.shard_ids == b.shard_ids
+            assert b.min_rating == 1000
+
+    def test_works_with_dataloader_workers(self, rated):
+        ds = PackedDataset(rated[0], min_rating=3000)
+        loader = DataLoader(ds, batch_size=3, num_workers=2, collate_fn=ds.collate_fn)
+        assert sum(b["target"].shape[0] for b in loader) == len(ds)
+
+
+# ---------------------------------------------------------------------------
 # Trainer and CLI integration
 # ---------------------------------------------------------------------------
 
@@ -565,3 +640,32 @@ class TestIntegration:
         ])
         train_bonanza.main()
         assert (tmp_path / "ckpt" / "bonanza_epoch_0002.pt").exists()
+
+    def test_train_bonanza_min_rating_filters_training_only(
+        self, rated, tmp_path, monkeypatch,
+    ):
+        sys.path.insert(0, _REPO_ROOT)
+        import train_bonanza
+        import yaml
+
+        out, _ = rated
+        cfg_path = tmp_path / "cfg.yaml"
+        cfg_path.write_text(yaml.safe_dump(_tiny_config(str(tmp_path / "ckpt"))))
+        seen = {}
+        monkeypatch.setattr(
+            train_bonanza.BonanzaTrainer, "train",
+            lambda self, dataset, val_dataset=None: seen.update(train=dataset, val=val_dataset),
+        )
+        argv = ["train_bonanza.py", "--config", str(cfg_path), "--min-rating", "1000"]
+        monkeypatch.setattr(sys, "argv", argv + ["--packed", str(out), "--val-fraction", "0.34"])
+        train_bonanza.main()
+        train_ref, val_ref = PackedDataset(out).split(0.34)
+        assert seen["train"].min_rating == 1000
+        assert seen["train"].shard_ids == train_ref.shard_ids
+        assert seen["val"].min_rating is None
+        assert len(seen["val"]) == len(val_ref)
+
+        # Without --packed there are no stored ratings to filter by.
+        monkeypatch.setattr(sys, "argv", argv + ["--data", "x.csa"])
+        with pytest.raises(SystemExit):
+            train_bonanza.main()

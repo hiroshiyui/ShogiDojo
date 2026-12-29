@@ -123,9 +123,19 @@ def main():
         help="Seed for choosing the validation shards (default: 0). Keep it "
              "fixed when resuming so the split does not change.",
     )
+    parser.add_argument(
+        "--min-rating", type=int, default=None,
+        help="With --packed: train only on games where both players are "
+             "rated at least this much, e.g. 3000; unrated games are left "
+             "out. Validation still uses every held-out game, so accuracy "
+             "stays comparable with unfiltered runs. Keep it fixed when "
+             "resuming.",
+    )
     args = parser.parse_args()
     if args.val_fraction is not None and not args.packed:
         parser.error("--val-fraction requires --packed.")
+    if args.min_rating is not None and not args.packed:
+        parser.error("--min-rating requires --packed.")
 
     logging.basicConfig(
         level=logging.INFO,
@@ -159,6 +169,16 @@ def main():
                 "%d shard(s) / %d samples for training (seed=%d).",
                 val_dataset.num_shards, len(val_dataset),
                 dataset.num_shards, len(dataset), args.val_seed,
+            )
+        if args.min_rating is not None:
+            # Filter after the split, and only the training side: a filtered
+            # validation set would be a different exam, so its accuracy could
+            # not be compared with earlier runs.
+            before = len(dataset)
+            dataset = PackedDataset(args.packed, dataset.shard_ids, args.min_rating)
+            logging.info(
+                "Rating filter: training on %d of %d samples (both players >= %d).",
+                len(dataset), before, args.min_rating,
             )
     elif args.streaming:
         dataset = StreamingSupervisedDataset(
