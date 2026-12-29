@@ -18,6 +18,9 @@ Coverage goals:
     worker processes.
   - PackedDataset(min_rating=...): keeps exactly the games where both
     players are rated high enough, in every access path.
+  - CombinedPackedDataset / open_packed: several folders behave like one,
+    validation comes from the first folder only, and folders that share
+    games with the validation set are refused.
   - BonanzaTrainer trains on a PackedDataset.
   - scripts/bonanza/preprocess_kifu.py CLI and train_bonanza.py --packed.
 """
@@ -45,7 +48,9 @@ from shogi_dojo.bonanza.packed import (
     CONFIG_FILE,
     FORMAT_VERSION,
     PLANE_BYTES,
+    CombinedPackedDataset,
     PackedDataset,
+    open_packed,
     pack_samples,
     preprocess_csa_files,
     unpack_batch,
@@ -585,6 +590,100 @@ class TestMinRating:
 
 
 # ---------------------------------------------------------------------------
+# Several folders
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def two_folders(rated, tmp_path):
+    """The rated dataset plus a second folder with four other games."""
+    first, games = rated
+    (tmp_path / "newer").mkdir()
+    files = []
+    for path in _write_games(tmp_path / "newer", 4):
+        # Same names would mean the same games, so rename them.
+        files.append(str(Path(path).rename(Path(path).with_name("new_" + Path(path).name))))
+    second = tmp_path / "packed_newer"
+    preprocess_csa_files(files, second, files_per_shard=2)
+    return first, second, sum(games, []), _replay_all(files)
+
+
+class TestSeveralFolders:
+    def test_batches_mix_folders_in_the_requested_order(self, two_folders):
+        first, second, ref_a, ref_b = two_folders
+        ds, val = open_packed([first, second])
+        ref = ref_a + ref_b
+        assert val is None
+        assert (len(ds), ds.num_shards) == (len(ref), 5)
+        idx = np.random.default_rng(0).permutation(len(ds)).tolist()
+        batch = ds.__getitems__(idx)
+        for pos, i in enumerate(idx):
+            _assert_sample_equal({k: v[pos] for k, v in batch.items()}, ref[i])
+
+    def test_batch_from_a_single_folder(self, two_folders):
+        first, second, ref_a, ref_b = two_folders
+        ds, _ = open_packed([first, second])
+        _assert_sample_equal(ds[0], ref_a[0])
+        _assert_sample_equal(ds[len(ds) - 1], ref_b[-1])
+
+    def test_out_of_range_raises(self, two_folders):
+        ds, _ = open_packed(two_folders[:2])
+        for bad in (-1, len(ds)):
+            with pytest.raises(IndexError):
+                ds.__getitems__([0, bad])
+
+    def test_validation_is_the_same_as_for_the_first_folder_alone(self, two_folders):
+        first, second, _, ref_b = two_folders
+        train_alone, val_alone = open_packed([first], val_fraction=0.34)
+        train, val = open_packed([first, second], val_fraction=0.34)
+        assert val.root == first
+        assert val.shard_ids == val_alone.shard_ids
+        assert len(train) == len(train_alone) + len(ref_b)
+
+    def test_rating_filter_applies_to_every_training_folder_only(self, rated, tmp_path):
+        first, games = rated
+        # A copy under other game names stands in for a second rated folder.
+        second = tmp_path / "copy"
+        shutil.copytree(first, second)
+        for listing in second.glob("*/files.txt"):
+            listing.write_text(listing.read_text().replace("game", "other"))
+        train, val = open_packed([first, second], val_fraction=0.34, min_rating=1000)
+        assert [d.min_rating for d in train.datasets] == [1000, 1000]
+        assert val.min_rating is None
+        assert len(train.datasets[1]) == len(PackedDataset(second, min_rating=1000))
+
+    def test_held_out_games_in_another_folder_are_refused(self, rated, tmp_path):
+        first, _ = rated
+        copy = tmp_path / "copy"
+        shutil.copytree(first, copy)
+        with pytest.raises(ValueError, match="held out for validation"):
+            open_packed([first, copy], val_fraction=0.34)
+
+    def test_same_folder_twice_is_refused(self, rated):
+        with pytest.raises(ValueError, match="more than once"):
+            open_packed([rated[0], rated[0]])
+
+    def test_mixed_format_versions_are_refused(self, two_folders):
+        first, second = two_folders[:2]
+        cfg = json.loads((second / CONFIG_FILE).read_text())
+        cfg["format_version"] = 1
+        (second / CONFIG_FILE).write_text(json.dumps(cfg))
+        with pytest.raises(ValueError, match="version 1 and version 2"):
+            open_packed([first, second])
+
+    def test_empty_list_is_refused(self):
+        with pytest.raises(ValueError, match="at least one"):
+            CombinedPackedDataset([])
+
+    def test_dataloader_with_workers(self, two_folders):
+        ds, _ = open_packed(two_folders[:2])
+        loader = DataLoader(
+            ds, batch_size=5, shuffle=True, num_workers=2, collate_fn=ds.collate_fn,
+        )
+        assert sum(b["target"].shape[0] for b in loader) == len(ds)
+
+
+# ---------------------------------------------------------------------------
 # Trainer and CLI integration
 # ---------------------------------------------------------------------------
 
@@ -669,3 +768,19 @@ class TestIntegration:
         monkeypatch.setattr(sys, "argv", argv + ["--data", "x.csa"])
         with pytest.raises(SystemExit):
             train_bonanza.main()
+
+    def test_train_bonanza_with_two_packed_folders(self, two_folders, tmp_path, monkeypatch):
+        """A real (tiny) training run over two folders, with validation."""
+        sys.path.insert(0, _REPO_ROOT)
+        import train_bonanza
+        import yaml
+
+        cfg_path = tmp_path / "cfg.yaml"
+        cfg_path.write_text(yaml.safe_dump(_tiny_config(str(tmp_path / "ckpt"))))
+        monkeypatch.setattr(sys, "argv", [
+            "train_bonanza.py", "--config", str(cfg_path),
+            "--packed", str(two_folders[0]), str(two_folders[1]), "--val-fraction", "0.34",
+        ])
+        train_bonanza.main()
+        assert (tmp_path / "ckpt" / "bonanza_epoch_0002.pt").exists()
+        assert (tmp_path / "ckpt" / "bonanza_best.pt").exists()

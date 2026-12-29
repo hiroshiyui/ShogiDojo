@@ -35,6 +35,12 @@ Usage:
     python train_bonanza.py --config configs/bonanza/v2.yaml \
         --packed data/packed/wdoor_all --val-fraction 0.02
 
+    # Add newer games from a second folder. Validation games come from the
+    # first folder only, so the accuracy stays comparable:
+    python train_bonanza.py --config configs/bonanza/v3.yaml \
+        --packed data/packed/wdoor_all_v2 data/packed/wdoor_2026b \
+        --val-fraction 0.02
+
 Before running, you need Shogi game records in CSA format.
 See doc/bonanza/Bonanza_Reference.md §5 for data sources.
 """
@@ -49,7 +55,7 @@ from shogi_dojo.bonanza.dataset import (
     StreamingSupervisedDataset,
     SupervisedDataset,
 )
-from shogi_dojo.bonanza.packed import PackedDataset
+from shogi_dojo.bonanza.packed import PackedDataset, open_packed
 from shogi_dojo.bonanza.trainer import BonanzaTrainer
 
 
@@ -79,9 +85,11 @@ def main():
              "Build with: find data/wdoor -name '*.csa' > data/wdoor_files.txt",
     )
     data_group.add_argument(
-        "--packed", type=str,
-        help="Directory of pre-processed shards written by "
-             "scripts/bonanza/preprocess_kifu.py. Much faster than "
+        "--packed", type=str, nargs="+",
+        help="One or more directories of pre-processed shards written by "
+             "scripts/bonanza/preprocess_kifu.py. With several, put the "
+             "main dataset first: --val-fraction holds out games from the "
+             "first one only. Much faster than "
              "--streaming because the CSA replay and legal-move "
              "generation were done once up front. --min-ply/--max-ply "
              "are ignored (they were applied at preprocessing time).",
@@ -155,31 +163,28 @@ def main():
     val_dataset = None
 
     if args.packed:
-        dataset = PackedDataset(args.packed)
-        logging.info(
-            "Dataset: %d packed samples in %d shard(s) from %s "
-            "(min_ply=%d, max_ply=%d at preprocessing time).",
-            len(dataset), dataset.num_shards, args.packed,
-            dataset.config["min_ply"], dataset.config["max_ply"],
+        for folder in args.packed:
+            info = PackedDataset(folder)
+            logging.info(
+                "Dataset: %d packed samples in %d shard(s) from %s "
+                "(min_ply=%d, max_ply=%d at preprocessing time).",
+                len(info), info.num_shards, folder,
+                info.config["min_ply"], info.config["max_ply"],
+            )
+        dataset, val_dataset = open_packed(
+            args.packed, args.val_fraction, args.val_seed, args.min_rating,
         )
-        if args.val_fraction is not None:
-            dataset, val_dataset = dataset.split(args.val_fraction, seed=args.val_seed)
+        if val_dataset is not None:
             logging.info(
-                "Validation split: %d shard(s) / %d samples held out, "
-                "%d shard(s) / %d samples for training (seed=%d).",
-                val_dataset.num_shards, len(val_dataset),
-                dataset.num_shards, len(dataset), args.val_seed,
+                "Validation split: %d shard(s) / %d samples held out from %s (seed=%d).",
+                val_dataset.num_shards, len(val_dataset), args.packed[0], args.val_seed,
             )
-        if args.min_rating is not None:
-            # Filter after the split, and only the training side: a filtered
-            # validation set would be a different exam, so its accuracy could
-            # not be compared with earlier runs.
-            before = len(dataset)
-            dataset = PackedDataset(args.packed, dataset.shard_ids, args.min_rating)
-            logging.info(
-                "Rating filter: training on %d of %d samples (both players >= %d).",
-                len(dataset), before, args.min_rating,
-            )
+        logging.info(
+            "Training on %d samples in %d shard(s)%s.",
+            len(dataset), dataset.num_shards,
+            "" if args.min_rating is None
+            else f", only games with both players rated >= {args.min_rating}",
+        )
     elif args.streaming:
         dataset = StreamingSupervisedDataset(
             csa_files=data_files,

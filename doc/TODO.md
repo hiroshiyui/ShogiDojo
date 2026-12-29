@@ -30,9 +30,10 @@ improve the search, then expert iteration (see "Beyond Bonanza" below).
 - [ ] **Distil v3 into a v2-sized network.** Train a 10×128 network to
   copy v3's move probabilities and values instead of only the recorded
   move. Aim: much of v3's skill at v2's speed, for the mobile app.
-- [ ] **Train on several packed folders.** `--packed` takes one folder,
-  so the newer 2026 games (`wdoor_2026b`) cannot be combined with
-  `wdoor_all_v2` yet. Keep v3's validation shards so results compare.
+- [ ] **Train with the newer 2026 games.** `--packed` accepts several
+  folders, so `wdoor_2026b` can be added to `wdoor_all_v2` while keeping
+  v3's validation games. It adds only ~7% more games, so combine it with
+  another change, such as the fine-tuning above.
 - [ ] **Filter training games by player rating** *(low priority)*. Version
   2 shards store the ratings and `train_bonanza.py --min-rating N`
   filters by them; what is missing is a training run that measures the

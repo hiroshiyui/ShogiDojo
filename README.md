@@ -162,7 +162,7 @@ python scripts/bonanza/match.py \
 | Streaming  | `StreamingSupervisedDataset`  | Large archives without a preprocessing step | Bounded by `--buffer-size` (default 10K samples) |
 | Packed     | `PackedDataset`               | Large archives, fastest — after `preprocess_kifu.py` | Memory-mapped shards (~510 bytes/position on disk) |
 
-`--streaming` and `--packed DIR` switch dataset modes; all three produce identically-shaped batches. `--val-fraction` (packed only) holds out whole games for validation.
+`--streaming` and `--packed DIR` switch dataset modes; all three produce identically-shaped batches. `--packed` also accepts several folders. `--val-fraction` (packed only) holds out whole games for validation, taken from the first folder.
 
 ### Checkpoints
 

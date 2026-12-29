@@ -322,6 +322,21 @@ moved was declared the loser. Version 1 had assumed that the side to move
 resigned. The new labels follow the server, but such a result does not
 always reflect the position: the last evaluation often favours the loser.
 
+**Training on several folders.** ``--packed`` accepts more than one folder,
+so newer games can be added without preprocessing the old ones again:
+
+```bash
+python train_bonanza.py --config configs/bonanza/v3.yaml \
+    --packed data/packed/wdoor_all_v2 data/packed/wdoor_2026b \
+    --val-fraction 0.02
+```
+
+Put the main dataset first. Validation games are taken from the first folder
+only, so they are the same as in a run on that folder alone and accuracies
+stay comparable. Training refuses to start if another folder contains one of
+the held-out games, for example ``wdoor_all`` next to ``wdoor_all_v2``. All
+folders must have the same format version.
+
 **Training on strong games only.** ``train_bonanza.py --packed DIR
 --min-rating 3000`` trains only on games where *both* players are rated
 3000 or more; unrated games are left out. The shards on disk do not change,

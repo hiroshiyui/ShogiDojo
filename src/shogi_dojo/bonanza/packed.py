@@ -939,6 +939,18 @@ class PackedDataset(Dataset):
             PackedDataset(self.root, val_ids, self.min_rating),
         )
 
+    def source_games(self) -> set[str]:
+        """File names (without folders) of the CSA games in these shards.
+
+        Floodgate file names contain both players and the start time, so
+        the same name in two datasets means the same game.
+        """
+        return {
+            Path(line).name
+            for d in self._shard_dirs
+            for line in (d / SHARD_FILES_LIST).read_text().splitlines() if line
+        }
+
     def __len__(self) -> int:
         return int(self._starts[-1])
 
@@ -1006,3 +1018,118 @@ class PackedDataset(Dataset):
     def collate_fn(batch: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
         """Identity collate: :meth:`__getitems__` already returns a batch."""
         return batch
+
+
+class CombinedPackedDataset(Dataset):
+    """Several :class:`PackedDataset` folders, used as if they were one.
+
+    Useful for adding newer games without preprocessing the old ones again:
+
+    .. code-block:: python
+
+        ds = CombinedPackedDataset([
+            PackedDataset("data/packed/wdoor_all_v2"),
+            PackedDataset("data/packed/wdoor_2026b"),
+        ])
+
+    The samples of the first dataset come first, then those of the second,
+    and so on. A shuffling DataLoader mixes them, so each batch contains
+    positions from all folders in proportion to their size.
+    """
+
+    def __init__(self, datasets: list[PackedDataset]):
+        if not datasets:
+            raise ValueError("Need at least one dataset to combine.")
+        roots = [d.root.resolve() for d in datasets]
+        if len(set(roots)) != len(roots):
+            raise ValueError("The same packed folder was given more than once.")
+        if len({d.has_annotations for d in datasets}) > 1:
+            raise ValueError(
+                "Cannot combine version 1 and version 2 datasets: only version 2 has "
+                "evaluations and ratings. Convert the old one with "
+                "scripts/bonanza/upgrade_packed.py."
+            )
+        self.datasets = list(datasets)
+        # Same idea as PackedDataset._starts, one level up: dataset k covers
+        # the indices [_starts[k], _starts[k+1]).
+        self._starts = np.zeros(len(datasets) + 1, dtype=np.int64)
+        np.cumsum([len(d) for d in datasets], out=self._starts[1:])
+
+    @property
+    def num_shards(self) -> int:
+        return sum(d.num_shards for d in self.datasets)
+
+    def __len__(self) -> int:
+        return int(self._starts[-1])
+
+    def __getitems__(self, indices: list[int]) -> dict[str, torch.Tensor]:
+        """Decode a whole batch, keeping the order of ``indices``."""
+        idx = np.asarray(indices, dtype=np.int64)
+        if idx.size and (idx.min() < 0 or idx.max() >= len(self)):
+            raise IndexError(f"Index out of range for dataset of size {len(self)}.")
+        dataset_of = np.searchsorted(self._starts, idx, side="right") - 1
+        batch: dict[str, torch.Tensor] = {}
+        for k in np.unique(dataset_of):
+            pos = np.nonzero(dataset_of == k)[0]       # positions within the batch
+            part = self.datasets[k].__getitems__(idx[pos] - self._starts[k])
+            if pos.size == idx.size:
+                return part                            # one folder has them all
+            where = torch.from_numpy(pos)
+            for name, values in part.items():
+                if name not in batch:
+                    batch[name] = values.new_empty((idx.size, *values.shape[1:]))
+                batch[name][where] = values
+        return batch
+
+    def __getitem__(self, index: int) -> dict[str, torch.Tensor]:
+        """Single-sample access (unbatched tensors), for inspection and tests."""
+        return {k: v[0] for k, v in self.__getitems__([index]).items()}
+
+    collate_fn = staticmethod(PackedDataset.collate_fn)
+
+
+def open_packed(
+    roots: list[str | Path],
+    val_fraction: Optional[float] = None,
+    val_seed: int = 0,
+    min_rating: Optional[int] = None,
+) -> tuple[PackedDataset | CombinedPackedDataset, Optional[PackedDataset]]:
+    """Open one or more packed folders for training.
+
+    **Validation comes from the first folder only**; every other folder is
+    used completely for training. The held-out games are therefore the same
+    ones as in a run on the first folder alone, and accuracies can be
+    compared directly. Put the main dataset first.
+
+    Args:
+        roots: Packed folders.
+        val_fraction, val_seed: See :meth:`PackedDataset.split`. ``None``
+            means no validation.
+        min_rating: Rating filter for the *training* games of all folders.
+            Validation is never filtered: that would be a different exam,
+            whose accuracy could not be compared with earlier runs.
+
+    Returns:
+        ``(training dataset, validation dataset or None)``.
+
+    Raises:
+        ValueError: Among others, if another folder contains a held-out
+            game. The network would train on positions it is tested on, and
+            validation would look better than it really is.
+    """
+    first, *others = [PackedDataset(root) for root in roots]
+    val = None
+    if val_fraction is not None:
+        first, val = first.split(val_fraction, seed=val_seed)
+        held_out = val.source_games()
+        for other in others:
+            shared = len(held_out & other.source_games())
+            if shared:
+                raise ValueError(
+                    f"{other.root} contains {shared} game(s) that are held out for "
+                    f"validation from {first.root}. Use folders without common games."
+                )
+    train = [first, *others]
+    if min_rating is not None:
+        train = [PackedDataset(d.root, d.shard_ids, min_rating) for d in train]
+    return (train[0] if len(train) == 1 else CombinedPackedDataset(train)), val
