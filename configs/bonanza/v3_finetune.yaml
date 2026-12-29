@@ -1,0 +1,57 @@
+# =============================================================================
+# Bonanza Method — fine-tuning v3 on newer games
+# =============================================================================
+# Fine-tuning means: do not start from a random network, but continue from a
+# trained one, with small steps, on new data. It takes about an hour here
+# instead of ~3 days for v3 from scratch.
+#
+#   python train_bonanza.py --config configs/bonanza/v3_finetune.yaml \
+#       --init-from checkpoints/bonanza_v3/bonanza_best_weights.pt \
+#       --packed data/packed/wdoor_2026b --val-fraction 0.04
+#
+# The log first shows the validation result *before* training. Compare the
+# later ones with it. bonanza_best.pt is written only if training improved it.
+#
+# Validation uses games from the new folder only, so it cannot show whether
+# the network forgot something about older games. Before replacing v3, play a
+# match against it (scripts/bonanza/match.py).
+#
+# Expected time: ~12M positions at v3's ~2,900 samples/s ≈ 70 minutes.
+# =============================================================================
+
+model:            # must be the same as in v3.yaml
+  num_blocks: 15
+  num_filters: 192
+  value_head_hidden: 128
+
+training:
+  epochs: 1
+  batch_size: 1024
+  num_workers: 4
+  pin_memory: true
+  amp: true
+
+  optimizer: adamw
+  # A tenth of v3's starting rate. Large steps would destroy what the network
+  # already knows; v3 itself ended at 1.0e-5.
+  lr: 1.0e-4
+  weight_decay: 1.0e-2
+
+  # The warmup also gives AdamW time to collect its statistics, which start
+  # empty: --init-from loads only the weights.
+  lr_schedule:
+    type: cosine
+    warmup_steps: 500
+    min_lr_ratio: 0.01
+
+  lambda_value: 0.5
+
+  # Learn from real results only. Mixing in engine evaluations (0.5 and 1.0)
+  # made v2 predict results worse; see "Engine evaluations in the value
+  # target" in doc/TODO.md.
+  eval_weight: 0.0
+
+  checkpoint_dir: "checkpoints/bonanza_v3_finetune"
+  save_every: 1
+  save_every_steps: 5000
+  log_every_steps: 500

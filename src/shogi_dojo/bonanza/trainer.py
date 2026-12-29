@@ -47,7 +47,11 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader, IterableDataset, Sampler
 
 from shogi_dojo.bonanza.annotations import MISSING
-from shogi_dojo.bonanza.network import AlphaZeroNetwork, masked_log_softmax
+from shogi_dojo.bonanza.network import (
+    AlphaZeroNetwork,
+    architecture_from_state_dict,
+    masked_log_softmax,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -299,6 +303,8 @@ class BonanzaTrainer:
         # Position inside an unfinished epoch (see _save_checkpoint), or
         # None to start ``start_epoch`` from its beginning.
         self._epoch_progress: Optional[dict] = None
+        # Set by init_from(): validate once before the first step.
+        self._validate_first = False
 
     def _build_optimizer(self, train_cfg: dict) -> torch.optim.Optimizer:
         """Create the optimizer named by ``training.optimizer``.
@@ -323,6 +329,38 @@ class BonanzaTrainer:
         if name == "sgd":
             return torch.optim.SGD(params, lr=lr, weight_decay=wd, momentum=0.9, nesterov=True)
         raise ValueError(f"training.optimizer must be one of {OPTIMIZERS}, got {name!r}")
+
+    def init_from(self, checkpoint_path: str) -> None:
+        """Start a *new* run from the weights of a trained network.
+
+        This is fine-tuning. Unlike :meth:`resume_from`, only the weights are
+        loaded: the epoch counter, the learning-rate schedule and the
+        optimizer start fresh, so the data and the config may differ from the
+        run that produced the checkpoint. Weights-only files such as
+        ``bonanza_best_weights.pt`` work too.
+
+        If :meth:`train` gets a validation set, it first measures the loaded
+        network. ``bonanza_best.pt`` is then saved only if training improves
+        on that.
+
+        Raises:
+            ValueError: If the network in the checkpoint has another size
+                than the one in the config.
+        """
+        ckpt = torch.load(
+            checkpoint_path, map_location=self.device, weights_only=True,
+        )
+        weights = ckpt["model_state_dict"]
+        found = architecture_from_state_dict(weights)
+        expected = architecture_from_state_dict(self.network.state_dict())
+        if found != expected:
+            raise ValueError(
+                f"{checkpoint_path} holds a network with {found}, but the config "
+                f"asks for {expected}. Use the same 'model' section for both."
+            )
+        self.network.load_state_dict(weights)
+        self._validate_first = True
+        logger.info("Starting a new run from the weights in %s", checkpoint_path)
 
     def resume_from(self, checkpoint_path: str) -> None:
         """Restore training state from a saved checkpoint.
@@ -555,6 +593,17 @@ class BonanzaTrainer:
                 self.start_epoch, self.epochs,
             )
             return
+
+        if self._validate_first and val_dataset is not None:
+            metrics = self.evaluate(val_dataset)
+            self.best_val_loss = metrics["loss"]
+            logger.info(
+                "  validation before training  loss=%.4f (policy=%.4f value=%.4f)  "
+                "accuracy=%.2f%%  on %d samples",
+                metrics["loss"], metrics["policy_loss"], metrics["value_loss"],
+                metrics["accuracy"] * 100, metrics["samples"],
+            )
+        self._validate_first = False
 
         for epoch in range(self.start_epoch, self.epochs + 1):
             t0 = time.time()

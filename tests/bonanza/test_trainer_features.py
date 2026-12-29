@@ -15,11 +15,15 @@ Coverage goals:
     finite and checkpoints the grad-scaler state.
   - Validation: evaluate() metrics and side-effect freedom,
     bonanza_best.pt tracking, best_val_loss restored on resume.
+  - init_from (fine-tuning): loads only the weights, refuses another
+    network size, validates before training, and saves bonanza_best.pt
+    only for an improvement.
   - eval_weight: target mixing, missing evaluations, validation against
     real results, and a clear error for data without evaluations.
   - log_every_steps progress logging.
   - PackedDataset.split / shard_ids subsets.
-  - train_bonanza.py --val-fraction, configs/bonanza/v2.yaml and v3.yaml.
+  - train_bonanza.py --val-fraction and --init-from; configs/bonanza/v2.yaml,
+    v3.yaml and v3_finetune.yaml.
 """
 
 from __future__ import annotations
@@ -566,6 +570,57 @@ class TestSplit:
 # ---------------------------------------------------------------------------
 
 
+class TestInitFrom:
+    @pytest.fixture
+    def trained(self, tmp_path, packed_dir):
+        """A checkpoint from a finished run."""
+        BonanzaTrainer(_cfg(tmp_path / "old")).train(PackedDataset(packed_dir))
+        return tmp_path / "old" / "bonanza_epoch_0002.pt"
+
+    def test_loads_weights_but_starts_a_new_run(self, tmp_path, trained):
+        trainer = BonanzaTrainer(_cfg(tmp_path / "new"))
+        trainer.init_from(str(trained))
+        saved = torch.load(trained, weights_only=True)["model_state_dict"]
+        for key, value in trainer.network.state_dict().items():
+            assert torch.equal(value.cpu(), saved[key].cpu())
+        assert (trainer.start_epoch, trainer.global_step) == (1, 0)
+        assert trainer.optimizer.state_dict()["state"] == {}
+
+    def test_weights_only_file_is_enough(self, tmp_path, trained):
+        """bonanza_best_weights.pt has no optimizer state."""
+        weights = torch.load(trained, weights_only=True)["model_state_dict"]
+        slim = tmp_path / "slim.pt"
+        torch.save({"model_state_dict": weights}, slim)
+        BonanzaTrainer(_cfg(tmp_path / "new")).init_from(str(slim))
+
+    def test_other_network_size_is_refused(self, tmp_path, trained):
+        cfg = _cfg(tmp_path / "new")
+        cfg["model"]["num_filters"] = 16
+        with pytest.raises(ValueError, match="'num_filters': 8.*'num_filters': 16"):
+            BonanzaTrainer(cfg).init_from(str(trained))
+
+    def test_validates_before_training(self, tmp_path, packed_dir, trained, caplog):
+        train, val = PackedDataset(packed_dir).split(0.34)
+        trainer = BonanzaTrainer(_cfg(tmp_path / "new"))
+        trainer.init_from(str(trained))
+        before = trainer.evaluate(val)["loss"]
+        with caplog.at_level(logging.INFO):
+            trainer.train(train, val_dataset=val)
+        first = next(m for m in caplog.messages if "validation" in m)
+        assert first.startswith(f"  validation before training  loss={before:.4f}")
+
+    def test_no_best_checkpoint_without_improvement(self, tmp_path, packed_dir, trained):
+        train, val = PackedDataset(packed_dir).split(0.34)
+        # A huge learning rate reliably ruins the network.
+        trainer = BonanzaTrainer(_cfg(tmp_path / "new", lr=10.0))
+        trainer.init_from(str(trained))
+        before = trainer.evaluate(val)["loss"]
+        trainer.train(train, val_dataset=val)
+        assert trainer.best_val_loss == pytest.approx(before)
+        assert not (tmp_path / "new" / "bonanza_best.pt").exists()
+        assert (tmp_path / "new" / "bonanza_epoch_0002.pt").exists()
+
+
 class TestCliAndConfig:
     def _run(self, monkeypatch, argv):
         sys.path.insert(0, _REPO_ROOT)
@@ -612,3 +667,32 @@ class TestCliAndConfig:
         trainer = BonanzaTrainer(v3)
         n_params = sum(p.numel() for p in trainer.network.parameters())
         assert 9_500_000 < n_params < 10_500_000
+
+    def test_v3_finetune_config_fits_v3(self):
+        """Same network as v3, gentler steps, and its own checkpoint folder."""
+        configs = {}
+        for name in ("v3", "v3_finetune"):
+            with open(f"{_REPO_ROOT}/configs/bonanza/{name}.yaml") as f:
+                configs[name] = yaml.safe_load(f)
+        v3, tune = configs["v3"], configs["v3_finetune"]
+        assert tune["model"] == v3["model"]
+        assert tune["training"]["lr"] < v3["training"]["lr"]
+        assert tune["training"]["checkpoint_dir"] != v3["training"]["checkpoint_dir"]
+
+    def test_init_from_flag(self, tmp_path, packed_dir, monkeypatch):
+        cfg_path = tmp_path / "cfg.yaml"
+        cfg_path.write_text(yaml.safe_dump(_cfg(tmp_path / "old")))
+        data = ["--config", str(cfg_path), "--packed", str(packed_dir)]
+        self._run(monkeypatch, data)
+        old = str(tmp_path / "old" / "bonanza_epoch_0002.pt")
+
+        # lr 0: the new run must end with exactly the weights it started from.
+        cfg_path.write_text(yaml.safe_dump(_cfg(tmp_path / "new", lr=0.0, epochs=1)))
+        self._run(monkeypatch, [*data, "--init-from", old])
+        new = torch.load(tmp_path / "new" / "bonanza_epoch_0001.pt", weights_only=True)
+        for name, value in torch.load(old, weights_only=True)["model_state_dict"].items():
+            if "running" not in name and "num_batches" not in name:   # BatchNorm statistics
+                assert torch.equal(new["model_state_dict"][name], value), name
+
+        with pytest.raises(SystemExit):      # the two ways to start exclude each other
+            self._run(monkeypatch, [*data, "--init-from", old, "--resume", old])

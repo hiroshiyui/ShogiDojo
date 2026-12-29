@@ -41,6 +41,11 @@ Usage:
         --packed data/packed/wdoor_all_v2 data/packed/wdoor_2026b \
         --val-fraction 0.02
 
+    # Fine-tuning: continue from a trained network on newer games:
+    python train_bonanza.py --config configs/bonanza/v3_finetune.yaml \
+        --init-from checkpoints/bonanza_v3/bonanza_best_weights.pt \
+        --packed data/packed/wdoor_2026b --val-fraction 0.04
+
 Before running, you need Shogi game records in CSA format.
 See doc/bonanza/Bonanza_Reference.md §5 for data sources.
 """
@@ -112,7 +117,15 @@ def main():
         "--buffer-size", type=int, default=10000,
         help="Shuffle buffer size for streaming mode (default: 10000).",
     )
-    parser.add_argument(
+    start_group = parser.add_mutually_exclusive_group()
+    start_group.add_argument(
+        "--init-from", type=str, default=None,
+        help="Fine-tuning: start a new run from the weights in this "
+             "checkpoint instead of random ones. Unlike --resume, the "
+             "optimizer, learning rate and epochs start fresh, so data and "
+             "config may differ. See configs/bonanza/v3_finetune.yaml.",
+    )
+    start_group.add_argument(
         "--resume", type=str, default=None,
         help="Path to a checkpoint file (.pt) to resume training from. "
              "An epoch checkpoint continues at the next epoch. A step "
@@ -208,6 +221,8 @@ def main():
         )
 
     trainer = BonanzaTrainer(cfg)
+    if args.init_from:
+        trainer.init_from(args.init_from)
     if args.resume:
         trainer.resume_from(args.resume)
     trainer.train(dataset, val_dataset=val_dataset)

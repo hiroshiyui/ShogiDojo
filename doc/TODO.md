@@ -2,7 +2,7 @@
 
 ## Open — Training and strength
 
-Suggested order: measure v3 against v2, fine-tune with evaluations,
+Suggested order: measure v3 against v2, fine-tune on the newer games,
 improve the search, then expert iteration (see "Beyond Bonanza" below).
 
 - [ ] **Finite Elo estimate for v2.** v2 beat v1 208–0, so v1 is too
@@ -18,15 +18,14 @@ improve the search, then expert iteration (see "Beyond Bonanza" below).
   and `shogidojo-v3.sh` (steps in `doc/bonanza/Network_and_Search.md`
   section 6). Alternative without the server: `match_usi.py` against an
   engine with a known rating, e.g. gikou at depths 1 to 7.
-- [ ] **Fine-tune v3 with engine evaluations.** v3 was trained with
-  `eval_weight: 0.0`, so its value head learned only from game results.
-  Those are noisy: one late blunder marks every earlier position of that
-  game as lost. 86% of the packed positions have an engine evaluation.
-  Train ~1 more epoch (~18 h) from `bonanza_best_weights.pt` with
-  `eval_weight` around 0.5 and a low learning rate. Needs a new option to
-  start from saved weights (`--resume` also wants the optimizer state).
-  Judge it by matches against v3: validation uses real results, so its
-  loss may barely move even if play improves.
+- [ ] **Fine-tune v3 on the newer 2026 games.** `--init-from` and
+  `configs/bonanza/v3_finetune.yaml` are ready (~70 min). Measure v2 and v3
+  on held-out 2026 games too: neither has seen them. Accept the result only
+  if it also wins a match against v3.
+- [ ] **Do engine evaluations improve play?** *(uncertain)* With
+  `eval_weight` at 0.5 or 1.0, v2 predicted results *worse* (see "Engine
+  evaluations in the value target" below), so expect little. Still unknown:
+  playing strength, which only matches can show, and weights below 0.5.
 - [ ] **Improve the search.** Evaluate leaf positions in batches, tune
   the exploration settings (`c_puct`, `fpu_reduction`), and add a mate
   solver (詰み探索). Helps every network without retraining, and fast

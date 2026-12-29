@@ -337,6 +337,21 @@ stay comparable. Training refuses to start if another folder contains one of
 the held-out games, for example ``wdoor_all`` next to ``wdoor_all_v2``. All
 folders must have the same format version.
 
+**Fine-tuning a trained network.** ``--init-from CHECKPOINT`` starts a new run
+from trained weights instead of random ones, for example to teach v3 newer
+games in about an hour:
+
+```bash
+python train_bonanza.py --config configs/bonanza/v3_finetune.yaml \
+    --init-from checkpoints/bonanza_v3/bonanza_best_weights.pt \
+    --packed data/packed/wdoor_2026b --val-fraction 0.04
+```
+
+It differs from ``--resume``, which continues an interrupted run and restores
+the optimizer, learning rate and epoch as well. With ``--val-fraction``, the
+loaded network is measured before training, and ``bonanza_best.pt`` is saved
+only if training improves on it.
+
 **Training on strong games only.** ``train_bonanza.py --packed DIR
 --min-rating 3000`` trains only on games where *both* players are rated
 3000 or more; unrated games are left out. The shards on disk do not change,
