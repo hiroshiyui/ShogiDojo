@@ -13,16 +13,46 @@ the app sends a clock, the engine stops early enough to stay within it.
 """
 
 import argparse
+import importlib
+import itertools
 import logging
+import os
 import sys
+import threading
 
-import torch
+# Only light imports here! PyTorch is loaded later, see _answer_first().
+from shogi_dojo.bonanza.usi_identity import identity_lines
 
-from match import _fpu_value, _load_network
 
-from shogi_dojo.bonanza.evaluation import DEFAULT_FPU_REDUCTION
-from shogi_dojo.bonanza.rules import make_evaluate_fn
-from shogi_dojo.bonanza.usi import UsiServer
+def _write(line: str) -> None:
+    # Without flush=True, answers would wait in a buffer and the app would
+    # think the engine is dead.
+    print(line, flush=True)
+
+
+def _answer_first(name: str, simulations: int) -> list[str]:
+    """Answer ``usi`` at once, while PyTorch loads in the background.
+
+    Returns the commands that arrived meanwhile and still need an answer.
+    When the app only wants to know our name and options (it does so when the
+    engine is registered), it sends ``quit`` next, and we never return.
+    """
+    pending: list[str] = []
+    for line in iter(sys.stdin.readline, ""):
+        command = line.split(" ", 1)[0].strip()
+        if command == "usi":
+            for answer in identity_lines(name, simulations):
+                _write(answer)
+            threading.Thread(
+                target=importlib.import_module, args=("shogi_dojo.bonanza.usi",), daemon=True,
+            ).start()
+        elif command == "quit":
+            os._exit(0)      # do not wait for the half-finished loading
+        else:
+            pending.append(line)
+            if command != "setoption":
+                break        # this one needs the real engine
+    return pending
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -34,7 +64,9 @@ def main(argv: list[str] | None = None) -> None:
                         help="0 (default) always plays the best move; larger values "
                              "add variety.")
     parser.add_argument("--c-puct", type=float, default=1.5)
-    parser.add_argument("--fpu-reduction", type=_fpu_value, default=DEFAULT_FPU_REDUCTION)
+    parser.add_argument("--fpu-reduction", default=None,
+                        help="First Play Urgency penalty, or 'none'. "
+                             "Default: the same as in match.py.")
     parser.add_argument("--device", default="cpu",
                         help="cpu (default), cuda, or auto (cuda if there is one).")
     parser.add_argument("--name", default="ShogiDojo", help="Name shown in the app.")
@@ -44,6 +76,15 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, stream=sys.stderr,
                         format="%(asctime)s [%(levelname)s] %(message)s")
 
+    pending = _answer_first(args.name, args.simulations)
+
+    import torch
+
+    from match import _fpu_value, _load_network
+    from shogi_dojo.bonanza.evaluation import DEFAULT_FPU_REDUCTION
+    from shogi_dojo.bonanza.rules import make_evaluate_fn
+    from shogi_dojo.bonanza.usi import UsiServer
+
     device = args.device
     if device == "auto":
         device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -51,16 +92,17 @@ def main(argv: list[str] | None = None) -> None:
 
     server = UsiServer(
         make_evaluate=lambda: make_evaluate_fn(_load_network(args.checkpoint), device),
-        # Without flush=True, answers would wait in a buffer and the app
-        # would think the engine is dead.
-        write=lambda line: print(line, flush=True),
+        write=_write,
         simulations=args.simulations,
         temperature=args.temperature,
         c_puct=args.c_puct,
-        fpu_reduction=args.fpu_reduction,
+        fpu_reduction=(
+            DEFAULT_FPU_REDUCTION if args.fpu_reduction is None
+            else _fpu_value(args.fpu_reduction)
+        ),
         name=args.name,
     )
-    server.run(sys.stdin)
+    server.run(itertools.chain(pending, iter(sys.stdin.readline, "")))
 
 
 if __name__ == "__main__":

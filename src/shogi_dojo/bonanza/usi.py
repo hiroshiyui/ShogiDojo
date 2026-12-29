@@ -43,6 +43,7 @@ import shogi
 
 from shogi_dojo.bonanza.mcts import MCTS, Node, sample_move
 from shogi_dojo.bonanza.rules import apply_fn, is_terminal_fn, legal_moves_fn
+from shogi_dojo.bonanza.usi_identity import identity_lines
 
 logger = logging.getLogger(__name__)
 
@@ -363,13 +364,8 @@ class UsiServer:
 
     def _handle(self, command: str, args: str) -> None:
         if command == "usi":
-            self._write(f"id name {self._name}")
-            self._write("id author The Computer Shogi Studies Research Group")
-            self._write(
-                f"option name Simulations type spin default {self.simulations} "
-                "min 1 max 1000000"
-            )
-            self._write("usiok")
+            for line in identity_lines(self._name, self.simulations):
+                self._write(line)
         elif command == "setoption":
             words = args.split()
             if len(words) == 4 and words[:2] == ["name", "Simulations"]:

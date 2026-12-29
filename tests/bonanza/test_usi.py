@@ -404,6 +404,18 @@ class TestScripts:
         assert "Simulations type spin default 7 " in done.stdout   # "$@" is passed on
         assert lines[-1] == "usiok"
 
+    def test_answers_before_pytorch_is_loaded(self, tmp_path):
+        """Apps wait only ~10 s for the first answer, so it must not need PyTorch."""
+        (tmp_path / "torch.py").write_text("import time; time.sleep(60)")
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join(
+            [str(tmp_path), os.path.join(_REPO_ROOT, "src")]))
+        done = subprocess.run(
+            [sys.executable, os.path.join(_SCRIPTS, "usi_engine.py"), "--checkpoint", "x"],
+            input="usi\nquit\n", env=env, capture_output=True, text=True, timeout=30,
+        )
+        assert done.returncode == 0, done.stderr
+        assert done.stdout.splitlines()[-1] == "usiok"
+
     def test_bad_engine_option(self, capsys):
         with pytest.raises(SystemExit):
             match_usi.main(["--network", "x", "--engine", "y", "--engine-option", "Threads"])

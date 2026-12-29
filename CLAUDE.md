@@ -61,7 +61,7 @@ All modules are in `src/shogi_dojo/bonanza/`.
 - `mcts.py` — Game-agnostic PUCT MCTS (`Node`, `Edge`, `select_child`, optional `fpu_reduction`). Takes four callables; no Shogi-specific code.
 - `rules.py` — python-shogi adapter: `legal_moves_fn`, `apply_fn`, `is_terminal_fn` (mate, repetition, perpetual check, move limit), `make_evaluate_fn`. Piece-type translation (python-shogi uses 1-indexed IDs).
 - `evaluation.py` — `run_match()` and `MatchResult`: color-swapped matches between two networks, with an Elo-difference estimate and a 95% interval. Built on `play_match` and the `Player` protocol (`NetworkPlayer`, `UsiEngine`).
-- `usi.py` — the USI protocol, both sides: `UsiEngine` runs another program as an opponent (timeouts, option-name check, illegal move = loss) and `UsiServer` offers our network to Shogi apps (search in a thread, `stop`, simple time control).
+- `usi.py` — the USI protocol, both sides: `UsiEngine` runs another program as an opponent (timeouts, option-name check, illegal move = loss) and `UsiServer` offers our network to Shogi apps (search in a thread, `stop`, simple time control). `usi_identity.py` holds the `usi` answer without importing PyTorch, because apps wait only ~10 s for it.
 
 **Scripts** (`scripts/bonanza/`): `preprocess_kifu.py`, `upgrade_packed.py`, `match.py` (detects each checkpoint's size), `match_usi.py` (network against a USI engine, with a rating estimate), `usi_engine.py` (network as a USI engine), `shogidojo-v3.sh` (starts v3 as a USI engine from an app), `make_random_checkpoint.py` (sanity-floor opponent) and `export_onnx.py` (needs the `[export]` extra; `--half-precision` stores the weights as float16 for a file half the size).
 
