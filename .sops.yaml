@@ -1,0 +1,5 @@
+# SOPS configuration: which key encrypts which files. Files named *.sops.yml
+# are safe to commit; only the owner of this GPG key can read them.
+creation_rules:
+  - path_regex: \.sops\.yml$
+    pgp: "37A45B21B45EA42EBE6CE74C9F353471AF05D276"
