@@ -210,8 +210,9 @@ class TestLegalMovesFn:
 
         monkeypatch.setattr(shogi.LegalMoveGenerator, "__iter__", counting_iter)
         monkeypatch.setattr(shogi.LegalMoveGenerator, "__len__", counting_len)
+        # Start with nothing remembered, whatever other tests ran before.
+        monkeypatch.setattr(rules, "_recent_legal_moves", {})
         board = shogi.Board()
-        board.push_usi("2g2f")   # not the position other tests leave cached
         net = AlphaZeroNetwork(num_blocks=1, num_filters=8, value_head_hidden=8)
         make_evaluate_fn(net)(board)
         legal_moves_fn(board)
