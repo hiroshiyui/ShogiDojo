@@ -26,10 +26,13 @@ improve the search, then expert iteration (see "Beyond Bonanza" below).
   `eval_weight` at 0.5 or 1.0, v2 predicted results *worse* (see "Engine
   evaluations in the value target" below), so expect little. Still unknown:
   playing strength, which only matches can show, and weights below 0.5.
-- [ ] **Improve the search.** Evaluate leaf positions in batches, tune
-  the exploration settings (`c_puct`, `fpu_reduction`), and add a mate
-  solver (詰み探索). Helps every network without retraining, and fast
-  batched search is needed for expert iteration.
+- [ ] **Improve the search.** Tune the exploration settings (`c_puct`,
+  `fpu_reduction`), add a mate solver (詰み探索), and speed up legal move
+  generation. Helps every network without retraining.
+- [ ] **Make batched search pay off.** `--batch-size 8` is 1.65× faster but
+  not stronger in short searches (see `doc/bonanza/Network_and_Search.md`
+  section 5), so it is off by default. Try a milder virtual loss and long
+  searches. Expert iteration needs the speed.
 - [ ] **Distil v3 into a v2-sized network.** Train a 10×128 network to
   copy v3's move probabilities and values instead of only the recorded
   move. Aim: much of v3's skill at v2's speed, for the mobile app.

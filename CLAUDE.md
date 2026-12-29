@@ -58,7 +58,7 @@ All modules are in `src/shogi_dojo/bonanza/`.
 - `sfen.py` — `parse_sfen`, a strict SFEN parser.
 - `encoding.py` — Board → 45-channel input tensor; Move ↔ flat 9×9×139 policy index. `position_from_sfen` builds a position from SFEN text.
 - `network.py` — `AlphaZeroNetwork` (the architecture's original name): ResNet with policy head (139 logit planes) and value head (tanh scalar). ~336K params by default, 3.0M for v2. Helpers: `masked_log_softmax`, `architecture_from_state_dict`.
-- `mcts.py` — Game-agnostic PUCT MCTS (`Node`, `Edge`, `select_child`, optional `fpu_reduction`). Takes four callables; no Shogi-specific code.
+- `mcts.py` — Game-agnostic PUCT MCTS (`Node`, `Edge`, `select_child`, optional `fpu_reduction`, optional `batch_size` with virtual loss, off by default). Takes four callables; no Shogi-specific code.
 - `rules.py` — python-shogi adapter: `legal_moves_fn`, `apply_fn`, `is_terminal_fn` (mate, repetition, perpetual check, move limit), `make_evaluate_fn`. Piece-type translation (python-shogi uses 1-indexed IDs).
 - `evaluation.py` — `run_match()` and `MatchResult`: color-swapped matches between two networks, with an Elo-difference estimate and a 95% interval. Built on `play_match` and the `Player` protocol (`NetworkPlayer`, `UsiEngine`).
 - `usi.py` — the USI protocol, both sides: `UsiEngine` runs another program as an opponent (timeouts, option-name check, illegal move = loss) and `UsiServer` offers our network to Shogi apps (search in a thread, `stop`, simple time control). `usi_identity.py` holds the `usi` answer without importing PyTorch, because apps wait only ~10 s for it.

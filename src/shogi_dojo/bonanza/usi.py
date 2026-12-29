@@ -322,7 +322,7 @@ class UsiServer:
             can change it with the ``Simulations`` option.
         temperature: 0 always plays the most visited move. Larger values
             add variety, see :func:`~shogi_dojo.bonanza.mcts.sample_move`.
-        c_puct, fpu_reduction: Search settings, see :class:`MCTS`.
+        c_puct, fpu_reduction, batch_size: Search settings, see :class:`MCTS`.
         name: Shown in the app.
     """
 
@@ -336,7 +336,9 @@ class UsiServer:
         fpu_reduction: Optional[float] = 0.25,
         name: str = "ShogiDojo",
         rng: Optional[np.random.Generator] = None,
+        batch_size: int = 1,
     ):
+        self._batch_size = batch_size
         self._make_evaluate = make_evaluate
         self._write = write
         self.simulations = simulations
@@ -396,6 +398,7 @@ class UsiServer:
                 is_terminal_fn=lambda b: is_terminal_fn(b, move_limit=10**9),
                 c_puct=self._c_puct,
                 fpu_reduction=self._fpu_reduction,
+                batch_size=self._batch_size,
             )
         return self._mcts
 

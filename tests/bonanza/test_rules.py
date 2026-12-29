@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import pytest
 import shogi
+import torch
 
+from shogi_dojo.bonanza import rules
 from shogi_dojo.bonanza.network import AlphaZeroNetwork
 from shogi_dojo.bonanza.rules import (
     _PIECE_TYPE_FROM_SHOGI,
@@ -428,3 +430,29 @@ def pytest_approx(value: float, tol: float):
         def __eq__(self, other):
             return abs(other - value) <= tol
     return _Approx()
+
+
+class TestEvaluateBatch:
+    def test_same_answers_as_one_by_one(self):
+        """Includes both sides to move, which are encoded differently."""
+        torch.manual_seed(0)
+        net = AlphaZeroNetwork(num_blocks=1, num_filters=8, value_head_hidden=8)
+        evaluate = make_evaluate_fn(net)
+        boards = [shogi.Board()]
+        for usi in ("7g7f", "3c3d", "8h2b+", "3a2b", "B*4e"):
+            boards.append(apply_fn(boards[-1], shogi.Move.from_usi(usi)))
+        together = evaluate.batch(boards)
+        assert len(together) == len(boards)
+        for board, (prior, value) in zip(boards, together):
+            single_prior, single_value = evaluate(board)
+            assert list(prior) == list(board.legal_moves)
+            assert prior == pytest.approx(single_prior, abs=1e-5)
+            assert value == pytest.approx(single_value, abs=1e-5)
+            assert sum(prior.values()) == pytest.approx(1.0, abs=1e-4)
+
+    def test_legal_move_memory_stays_small(self):
+        board = shogi.Board()
+        for number in range(1, 2 * rules._RECENT_LIMIT):
+            board.move_number = number
+            legal_moves_fn(board)
+        assert len(rules._recent_legal_moves) == rules._RECENT_LIMIT

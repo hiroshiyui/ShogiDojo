@@ -149,7 +149,7 @@ class NetworkPlayer:
         network: The network.
         num_simulations: MCTS simulations per move.
         temperature: Near-zero for sharp play, 1.0 for diverse play.
-        c_puct, fpu_reduction: Search settings, see :class:`MCTS`.
+        c_puct, fpu_reduction, batch_size: Search settings, see :class:`MCTS`.
         move_limit: Ply cap per game, so the search knows about it.
         device: Inference device.
         rng: Optional NumPy RNG for reproducibility.
@@ -165,6 +165,7 @@ class NetworkPlayer:
         move_limit: int = DEFAULT_MOVE_LIMIT,
         device: torch.device | str = "cpu",
         rng: Optional[np.random.Generator] = None,
+        batch_size: int = 1,
     ):
         self.num_simulations = num_simulations
         self.temperature = temperature
@@ -176,6 +177,7 @@ class NetworkPlayer:
             is_terminal_fn=lambda b: is_terminal_fn(b, move_limit=move_limit),
             c_puct=c_puct,
             fpu_reduction=fpu_reduction,
+            batch_size=batch_size,
         )
 
     def new_game(self) -> None:
@@ -275,6 +277,8 @@ def run_match(
     device: torch.device | str = "cpu",
     rng: Optional[np.random.Generator] = None,
     num_simulations_b: Optional[int] = None,
+    batch_size: int = 1,
+    batch_size_b: Optional[int] = None,
 ) -> MatchResult:
     """Play ``num_games`` games between two networks, color-swapped.
 
@@ -302,6 +306,10 @@ def run_match(
             for a match with equal *thinking time*: if A needs 3 times as
             long per position as B, give B 3 times as many simulations.
             ``None`` means the same as A.
+        batch_size: Leaves per network call, see :class:`MCTS`.
+        batch_size_b: The same for network B only. ``None`` means the same
+            as A. Use it with one network on both sides to measure what
+            batching costs or gains.
 
     Returns:
         :class:`MatchResult` with win/loss/draw counts and Elo estimate.
@@ -309,15 +317,18 @@ def run_match(
     rng = rng if rng is not None else np.random.default_rng()
     if num_simulations_b is None:
         num_simulations_b = num_simulations
+    if batch_size_b is None:
+        batch_size_b = batch_size
 
-    def player(network: torch.nn.Module, simulations: int) -> NetworkPlayer:
+    def player(network: torch.nn.Module, simulations: int, batch: int) -> NetworkPlayer:
         return NetworkPlayer(
             network, simulations, temperature=temperature, c_puct=c_puct,
             fpu_reduction=fpu_reduction, move_limit=move_limit, device=device, rng=rng,
+            batch_size=batch,
         )
 
     return play_match(
-        player(network_a, num_simulations),
-        player(network_b, num_simulations_b),
+        player(network_a, num_simulations, batch_size),
+        player(network_b, num_simulations_b, batch_size_b),
         num_games, move_limit,
     )

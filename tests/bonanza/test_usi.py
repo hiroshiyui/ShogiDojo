@@ -305,6 +305,10 @@ class TestUsiServer:
         assert 50 <= nodes < 70      # a clear leader is decided after about half
         assert out[1] == "bestmove 7g7f"
 
+    def test_batched_search_keeps_exact_node_counts(self):
+        out = _serve("position startpos", "go nodes 50", batch_size=8)
+        assert out[-2].split()[4] == "50"
+
     @pytest.mark.parametrize("go, temperature", [("nodes 100", 0.0), ("", 0.5)])
     def test_no_early_stop_when_it_would_be_wrong(self, go, temperature):
         """Exact node counts are respected; random choice needs all visits."""
@@ -414,7 +418,8 @@ class TestScripts:
             str(checkpoint), seed=0, num_blocks=1, num_filters=8, value_head_hidden=8,
         )
         engine = (
-            f"{sys.executable} {_SCRIPTS}/usi_engine.py --checkpoint {checkpoint} --name Twin"
+            f"{sys.executable} {_SCRIPTS}/usi_engine.py --checkpoint {checkpoint} "
+            "--name Twin --batch-size 4"
         )
         match_usi.main([
             "--network", str(checkpoint), "--engine", engine,

@@ -63,6 +63,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--temperature", type=float, default=0.0,
                         help="0 (default) always plays the best move; larger values "
                              "add variety.")
+    parser.add_argument("--batch-size", type=int, default=1,
+                        help="Positions per network call. Above 1 the search is "
+                             "much faster on a GPU. Default 1.")
     parser.add_argument("--c-puct", type=float, default=1.5)
     parser.add_argument("--fpu-reduction", default=None,
                         help="First Play Urgency penalty, or 'none'. "
@@ -101,6 +104,7 @@ def main(argv: list[str] | None = None) -> None:
             else _fpu_value(args.fpu_reduction)
         ),
         name=args.name,
+        batch_size=args.batch_size,
     )
     server.run(itertools.chain(pending, iter(sys.stdin.readline, "")))
 

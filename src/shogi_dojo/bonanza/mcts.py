@@ -379,6 +379,13 @@ class MCTS:
             ``Q = 0`` as in the paper. At a root with Dirichlet noise
             the penalty is 0, so that it does not cancel the extra
             exploration the noise is there to create.
+        batch_size: Most leaves to evaluate in one network call. ``1``
+            (default) is the plain algorithm. Larger values are much faster
+            on a GPU, but each choice is made without knowing the results of
+            the others in the batch, so one simulation is worth slightly
+            less. If ``evaluate_fn`` has an attribute ``batch``, a function
+            from a list of states to a list of results, it is used for this
+            (see :func:`shogi_dojo.bonanza.rules.make_evaluate_fn`).
     """
 
     def __init__(
@@ -389,7 +396,11 @@ class MCTS:
         is_terminal_fn: IsTerminalFn,
         c_puct: float = 1.5,
         fpu_reduction: float | None = None,
+        batch_size: int = 1,
     ):
+        if batch_size < 1:
+            raise ValueError(f"batch_size must be at least 1, got {batch_size}")
+        self.batch_size = batch_size
         self.evaluate_fn = evaluate_fn
         self.legal_moves_fn = legal_moves_fn
         self.apply_fn = apply_fn
@@ -425,7 +436,7 @@ class MCTS:
                 Ignored when ``dirichlet_alpha is None``.
             rng: Optional NumPy RNG for reproducibility in tests.
             should_stop: Optional function called with the root after every
-                simulation. The search ends early when it returns ``True``,
+                simulation (or batch of them). The search ends early when it returns ``True``,
                 e.g. because the time is up or :func:`is_decided`. At least
                 one simulation always runs, so there is always a move.
 
@@ -444,15 +455,20 @@ class MCTS:
             root.terminal_value = root_value
             return root
 
-        self._expand(root)
+        self._expand(root, *self.evaluate_fn(root_state))
         root_fpu = self.fpu_reduction
         if dirichlet_alpha is not None:
             if root_fpu is not None:
                 root_fpu = 0.0
             apply_dirichlet_noise(root, dirichlet_alpha, dirichlet_epsilon, rng=rng)
 
-        for _ in range(num_simulations):
-            self._simulate(root, root_fpu)
+        done = 0
+        while done < num_simulations:
+            # Start with single simulations and let the batches grow with the
+            # tree. In a tiny tree there are few good leaves to choose from, so
+            # a full batch would be spent on bad ones.
+            limit = min(self.batch_size, 1 + done // 4, num_simulations - done)
+            done += self._simulate(root, root_fpu, limit)
             if should_stop is not None and should_stop(root):
                 break
 
@@ -460,73 +476,102 @@ class MCTS:
 
     # ---- internals ------------------------------------------------------
 
-    def _expand(self, node: Node) -> float:
-        """Expand ``node`` by querying the network and creating child edges.
+    def _evaluate(self, states: list[State]) -> list[tuple[dict[MoveType, float], float]]:
+        """Evaluate several states, together if ``evaluate_fn`` supports it."""
+        batch_fn = getattr(self.evaluate_fn, "batch", None)
+        if batch_fn is not None and len(states) > 1:
+            return batch_fn(states)
+        return [self.evaluate_fn(state) for state in states]
 
-        Returns the network's value estimate at ``node`` (in the node's
-        STM perspective), which the caller uses as the leaf value for
-        backup.
-        """
-        prior, value = self.evaluate_fn(node.state)
+    def _expand(self, node: Node, prior: dict[MoveType, float], value: float) -> None:
+        """Store the network's answer for ``node`` and create its edges."""
         node.value_estimate = value
         # Only create edges for moves the caller considered legal. If
         # ``prior`` accidentally contains illegal moves they are dropped;
         # if it is missing legal moves their prior defaults to 0.0.
-        legal = self.legal_moves_fn(node.state)
-        for move in legal:
+        for move in self.legal_moves_fn(node.state):
             node.edges[move] = Edge(prior=float(prior.get(move, 0.0)))
-        return value
 
-    def _simulate(self, root: Node, root_fpu: float | None = None) -> None:
-        """One MCTS simulation: SELECT → EXPAND/EVALUATE → BACKUP.
+    def _select(self, root: Node, root_fpu: float | None) -> tuple[Node, list[Edge]]:
+        """Walk down from ``root`` via PUCT to a terminal or unexpanded node.
 
-        Walks down from ``root`` via PUCT until it reaches either a
-        terminal node or a leaf that has not yet been expanded; expands
-        (or reads terminal value); then backs the value up the path
-        flipping sign at every ply. ``root_fpu`` is the
+        Returns that node and the edges on the way to it. ``root_fpu`` is the
         ``fpu_reduction`` to use at the root only.
         """
         node = root
-        path: list[tuple[Node, MoveType]] = []
-
-        # SELECT: descend until we hit a leaf or terminal.
+        path: list[Edge] = []
         while node.is_expanded and not node.is_terminal:
             fpu = root_fpu if node is root else self.fpu_reduction
             move, edge = select_child(node, self.c_puct, fpu)
-            path.append((node, move))
+            path.append(edge)
             if edge.child is None:
                 # First descent through this edge: create the child but
-                # don't expand it yet — that happens below.
+                # don't expand it yet — that needs the network.
                 edge.child = Node(state=self.apply_fn(node.state, move))
-                node = edge.child
-                break
             node = edge.child
+        return node, path
 
-        # EVALUATE / EXPAND.
-        if node.is_terminal:
-            # Already known terminal (reached via subtree replay).
-            value = node.terminal_value
-        else:
-            # Check terminality at the leaf first — if the game has
-            # ended, the value comes from is_terminal_fn, not the
-            # network.
-            is_term, term_value = self.is_terminal_fn(node.state)
-            if is_term:
-                node.is_terminal = True
-                node.terminal_value = term_value
-                value = term_value
-            else:
-                value = self._expand(node)
+    def _simulate(self, root: Node, root_fpu: float | None = None, limit: int = 1) -> int:
+        """Run up to ``limit`` simulations with a single network call.
 
-        # BACKUP: walk back up the path, flipping sign each step because
-        # the STM alternates between plies.
-        assert value is not None
-        for parent, move in reversed(path):
-            edge = parent.edges[move]
-            edge.visit_count += 1
-            # The value we're backing up was measured from ``node``'s STM
-            # view; the parent's STM is the other side, so flip sign.
+        One simulation is SELECT → EXPAND/EVALUATE → BACKUP. With
+        ``limit`` > 1 we first select several leaves, then evaluate them
+        together, which a GPU does much faster than one by one.
+
+        The problem is that selection is deterministic: without new results
+        it would pick the same leaf again and again. So every selected path
+        gets a **virtual loss** until its real value arrives: it counts as one
+        more visit that lost. That makes the path less attractive, and the
+        next selection prefers another one.
+
+        Returns:
+            The number of simulations done. It is less than ``limit`` if the
+            search picked a leaf that is already waiting for the network.
+        """
+        done = 0
+        leaves: list[Node] = []
+        paths: list[list[Edge]] = []
+        while done + len(leaves) < limit:
+            node, path = self._select(root, root_fpu)
+            if any(node is leaf for leaf in leaves):
+                break
+            if not node.is_terminal:
+                # If the game has ended here, the value comes from the
+                # rules, not from the network.
+                node.is_terminal, node.terminal_value = self.is_terminal_fn(node.state)
+            if node.is_terminal:
+                assert node.terminal_value is not None
+                self._backup(path, node.terminal_value)
+                done += 1
+                continue
+            leaves.append(node)
+            paths.append(path)
+            if limit > 1:
+                for edge in path:
+                    edge.visit_count += 1
+                    edge.total_value -= 1.0
+
+        if leaves:
+            results = self._evaluate([leaf.state for leaf in leaves])
+            for leaf, path, (prior, value) in zip(leaves, paths, results, strict=True):
+                if limit > 1:
+                    for edge in path:        # take the virtual loss back
+                        edge.visit_count -= 1
+                        edge.total_value += 1.0
+                self._expand(leaf, prior, value)
+                self._backup(path, value)
+        return done + len(leaves)
+
+    @staticmethod
+    def _backup(path: list[Edge], value: float) -> None:
+        """Add a leaf's value to every edge on the way back to the root.
+
+        ``value`` is from the view of the side to move at the leaf. The side
+        to move alternates between plies, so the sign flips at each step.
+        """
+        for edge in reversed(path):
             value = -value
+            edge.visit_count += 1
             edge.total_value += value
 
 

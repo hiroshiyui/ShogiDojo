@@ -65,7 +65,6 @@ from shogi_dojo.bonanza.constants import (
     KING,
     KNIGHT,
     LANCE,
-    NUM_FILES,
     NUM_SQUARES,
     PAWN,
     PRO_KNIGHT,
@@ -190,9 +189,10 @@ def move_to_shogi_move(move: Move) -> shogi.Move:
 # ============================================================================
 
 
-# The most recent position's legal moves, as ``(sfen, moves)``. See
-# :func:`legal_moves_fn`.
-_last_legal_moves: tuple[str, tuple[shogi.Move, ...]] = ("", ())
+# Legal moves of the most recent positions, ``{sfen: moves}``, oldest first.
+# See :func:`legal_moves_fn`. It must hold at least one MCTS batch.
+_recent_legal_moves: dict[str, tuple[shogi.Move, ...]] = {}
+_RECENT_LIMIT = 256
 
 
 def legal_moves_fn(board: shogi.Board) -> list[shogi.Move]:
@@ -205,7 +205,7 @@ def legal_moves_fn(board: shogi.Board) -> list[shogi.Move]:
     Move generation is the slowest part of a search in pure Python, so
     two things here avoid repeating it:
 
-    - **We remember the last position's moves.** MCTS needs them twice
+    - **We remember the latest positions' moves.** MCTS needs them twice
       per new node: in ``evaluate_fn`` (to mask the policy) and again
       when creating the edges. The position's SFEN is the lookup key. It
       fully determines the legal moves, so the result stays correct even
@@ -214,12 +214,13 @@ def legal_moves_fn(board: shogi.Board) -> list[shogi.Move]:
       ``list()`` first asks for the length, which python-shogi answers
       by generating every move once just to count them.
     """
-    global _last_legal_moves
     sfen = board.sfen()
-    cached_sfen, moves = _last_legal_moves
-    if sfen != cached_sfen:
+    moves = _recent_legal_moves.get(sfen)
+    if moves is None:
         moves = tuple([move for move in board.legal_moves])  # noqa: C416
-        _last_legal_moves = (sfen, moves)
+        if len(_recent_legal_moves) >= _RECENT_LIMIT:
+            del _recent_legal_moves[next(iter(_recent_legal_moves))]   # the oldest
+        _recent_legal_moves[sfen] = moves
     return list(moves)   # a fresh list, so callers may modify it
 
 
@@ -389,49 +390,53 @@ def make_evaluate_fn(
             survey's laptop-scale runs.
 
     Returns:
-        An evaluate_fn compatible with :class:`MCTS`.
+        An evaluate_fn compatible with :class:`MCTS`. Its attribute
+        ``batch`` does the same for a list of boards with one forward pass.
     """
     device = torch.device(device)
     network = network.to(device)
 
-    def evaluate_fn(
-        board: shogi.Board,
-    ) -> tuple[dict[shogi.Move, float], float]:
-        position = board_to_position(board)
-        input_tensor = encode_position(position).unsqueeze(0).to(device)
-
-        legal = legal_moves_fn(board)
-        if not legal:
-            # Not expected on a non-terminal board; MCTS should have
-            # caught terminality in is_terminal_fn first. Defensive
-            # fallback: value 0, empty prior.
-            return {}, 0.0
+    def evaluate_batch(
+        boards: list[shogi.Board],
+    ) -> list[tuple[dict[shogi.Move, float], float]]:
+        positions = [board_to_position(board) for board in boards]
+        legal = [legal_moves_fn(board) for board in boards]
+        # Translate once so we can both build the mask and key the
+        # returned prior by the original shogi.Move objects.
+        our_moves = [[shogi_move_to_move(m) for m in moves] for moves in legal]
+        inputs = torch.stack([encode_position(p) for p in positions]).to(device)
+        masks = torch.stack([
+            legal_move_mask(moves, p.side_to_move) for moves, p in zip(our_moves, positions)
+        ]).to(device)
 
         was_training = network.training
         network.eval()
         try:
             with torch.no_grad():
-                policy_logits, value = network(input_tensor)
+                policy_logits, values = network(inputs)
+                probs = masked_log_softmax(policy_logits, masks).exp()
         finally:
             network.train(was_training)
 
-        # Translate once so we can both build the mask and key the
-        # returned prior by the original shogi.Move objects.
-        our_moves = [shogi_move_to_move(m) for m in legal]
-        mask = legal_move_mask(our_moves, position.side_to_move).unsqueeze(0).to(device)
+        # One transfer from the GPU for the whole batch.
+        probs = probs.reshape(len(boards), -1).cpu()
+        values = values.reshape(-1).tolist()
 
-        log_probs = masked_log_softmax(policy_logits, mask)
-        probs = log_probs.exp().squeeze(0).cpu()   # (139, 9, 9)
+        results = []
+        for i, position in enumerate(positions):
+            if not legal[i]:
+                # Not expected on a non-terminal board; MCTS should have
+                # caught terminality in is_terminal_fn first. Defensive
+                # fallback: value 0, empty prior.
+                results.append(({}, 0.0))
+                continue
+            index = [encode_move(m, position.side_to_move) for m in our_moves[i]]
+            results.append((dict(zip(legal[i], probs[i, index].tolist())), values[i]))
+        return results
 
-        prior: dict[shogi.Move, float] = {}
-        for shogi_m, our_m in zip(legal, our_moves):
-            idx = encode_move(our_m, position.side_to_move)
-            plane = idx // NUM_SQUARES
-            sq = idx % NUM_SQUARES
-            y = sq // NUM_FILES
-            x = sq % NUM_FILES
-            prior[shogi_m] = float(probs[plane, y, x])
+    def evaluate_fn(board: shogi.Board) -> tuple[dict[shogi.Move, float], float]:
+        return evaluate_batch([board])[0]
 
-        return prior, float(value.item())
-
+    # MCTS looks for this attribute when its batch_size is above 1.
+    evaluate_fn.batch = evaluate_batch
     return evaluate_fn

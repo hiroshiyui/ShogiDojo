@@ -125,3 +125,24 @@ class TestNumSimulationsBFlag:
         ])
         match.main()
         assert seen == [expected]
+
+
+@pytest.mark.parametrize("flags, expected", [
+    ([], (1, None)),
+    (["--batch-size", "4", "--batch-size-b", "2"], (4, 2)),
+])
+def test_batch_size_flags(two_checkpoints, monkeypatch, flags, expected):
+    small, larger = two_checkpoints
+    seen = []
+
+    def spy(*args, **kwargs):
+        seen.append((kwargs["batch_size"], kwargs["batch_size_b"]))
+        return run_match(*args, **kwargs)
+
+    monkeypatch.setattr(match, "run_match", spy)
+    monkeypatch.setattr(sys, "argv", [
+        "match.py", "--network-a", small, "--network-b", larger,
+        "--num-games", "2", "--num-simulations", "8", "--move-limit", "2", *flags,
+    ])
+    match.main()
+    assert seen == [expected]

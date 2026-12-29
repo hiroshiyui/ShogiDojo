@@ -19,6 +19,7 @@ import math
 import numpy as np
 import pytest
 
+from shogi_dojo.bonanza import evaluation
 from shogi_dojo.bonanza.evaluation import MatchResult, run_match
 from shogi_dojo.bonanza.network import AlphaZeroNetwork
 from shogi_dojo.bonanza.constants import BLACK, WHITE
@@ -252,3 +253,24 @@ class TestTerminalValueToWinner:
             evaluation, "is_terminal_fn", lambda board, move_limit: (True, value),
         )
         assert evaluation.play_game(None, None, move_limit=4) == winner
+
+
+def test_batch_size_reaches_each_side(monkeypatch):
+    seen = []
+
+    class Recorder(evaluation.NetworkPlayer):
+        def __init__(self, network, *args, **kwargs):
+            seen.append((network, kwargs["batch_size"]))
+
+    monkeypatch.setattr(evaluation, "NetworkPlayer", Recorder)
+    monkeypatch.setattr(evaluation, "play_match", lambda *args: None)
+    evaluation.run_match("a", "b", batch_size=16, batch_size_b=1)
+    evaluation.run_match("a", "b", batch_size=4)
+    assert seen == [("a", 16), ("b", 1), ("a", 4), ("b", 4)]
+
+
+def test_batched_player_plays_a_legal_game():
+    net = AlphaZeroNetwork(num_blocks=1, num_filters=8, value_head_hidden=8)
+    result = evaluation.run_match(net, net, num_games=2, num_simulations=12,
+                                  move_limit=6, batch_size=4)
+    assert result.total_games == 2

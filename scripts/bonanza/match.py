@@ -88,6 +88,11 @@ def main() -> None:
                         help="MCTS simulations per move for network B only, e.g. "
                              "to give a faster network equal thinking time. "
                              "Default: same as --num-simulations.")
+    parser.add_argument("--batch-size", type=int, default=1,
+                        help="Positions per network call. Above 1 the search is "
+                             "much faster on a GPU. Default 1.")
+    parser.add_argument("--batch-size-b", type=int, default=None,
+                        help="The same for network B only. Default: same as --batch-size.")
     parser.add_argument("--c-puct", type=float, default=1.5)
     parser.add_argument("--fpu-reduction", type=_fpu_value, default=DEFAULT_FPU_REDUCTION,
                         help="First Play Urgency penalty for untried moves. "
@@ -135,6 +140,8 @@ def main() -> None:
         num_games=args.num_games,
         num_simulations=args.num_simulations,
         num_simulations_b=sims_b,
+        batch_size=args.batch_size,
+        batch_size_b=args.batch_size_b,
         c_puct=args.c_puct,
         fpu_reduction=args.fpu_reduction,
         move_limit=args.move_limit,

@@ -645,3 +645,105 @@ class TestShouldStop:
         root = search.search("", 50, should_stop=lambda r: r.total_visits >= 3)
         assert root.total_visits == 3
         assert search.search("", 50, should_stop=lambda r: True).total_visits == 1
+
+
+# ---------------------------------------------------------------------------
+# Batched search
+# ---------------------------------------------------------------------------
+
+
+class _WideGame:
+    """Every position has 5 moves and its own fixed value; ends at ply 6."""
+
+    def __init__(self):
+        self.batches: list[list[tuple]] = []
+
+    def evaluate(self, state):
+        rng = np.random.default_rng(list(state))
+        prior = rng.dirichlet([1.0] * 5)
+        return dict(enumerate(prior)), float(rng.uniform(-0.9, 0.9))
+
+    def search(self, simulations, batch_size, with_batch=True, **kwargs):
+        def evaluate_fn(state):
+            return self.evaluate(state)
+
+        def batch(states):
+            self.batches.append(states)
+            return [self.evaluate(s) for s in states]
+
+        if with_batch:
+            evaluate_fn.batch = batch
+        mcts = MCTS(
+            evaluate_fn, lambda s: list(range(5)), lambda s, m: s + (m,),
+            lambda s: (True, -1.0) if len(s) >= 6 else (False, None),
+            fpu_reduction=0.25, batch_size=batch_size,
+        )
+        return mcts.search((1,), simulations, **kwargs)
+
+
+def _check_tree(node: Node) -> tuple[int, float]:
+    """Recompute every edge from the tree below it; return (visits, value sum)."""
+    if node.is_terminal:
+        return 0, 0.0
+    visits, total = 1, node.value_estimate      # the visit that expanded it
+    for edge in node.edges.values():
+        if edge.child is None:
+            assert (edge.visit_count, edge.total_value) == (0, 0.0)
+            continue
+        if edge.child.is_terminal:
+            assert edge.total_value == pytest.approx(edge.visit_count * -edge.child.terminal_value)
+        else:
+            n, value = _check_tree(edge.child)
+            assert edge.visit_count == n
+            assert edge.total_value == pytest.approx(-value)
+        visits += edge.visit_count
+        total += edge.total_value
+    return visits, total
+
+
+class TestBatchedSearch:
+    @pytest.mark.parametrize("batch_size", [1, 2, 8, 32])
+    def test_exact_count_and_no_virtual_loss_left(self, batch_size):
+        """A forgotten virtual loss would falsify the statistics for good."""
+        root = _WideGame().search(203, batch_size)
+        assert root.total_visits == 203
+        _check_tree(root)
+
+    def test_batches_hold_different_positions(self):
+        game = _WideGame()
+        game.search(200, 8)
+        # Not always full: the search stops collecting when it picks a leaf twice.
+        assert 4 <= max(len(b) for b in game.batches) <= 8
+        for batch in game.batches:
+            assert len(set(batch)) == len(batch)
+
+    def test_batches_grow_with_the_tree(self):
+        game = _WideGame()
+        game.search(200, 16)
+        assert len(game.batches[0]) == 2
+        assert all(len(b) <= 1 + 200 // 4 for b in game.batches)
+
+    def test_batch_size_one_never_batches(self):
+        game = _WideGame()
+        game.search(50, 1)
+        assert game.batches == []
+
+    def test_same_search_without_a_batch_function(self):
+        """Without evaluate_fn.batch the leaves are evaluated one by one."""
+        a = visit_counts(_WideGame().search(150, 8))
+        b = visit_counts(_WideGame().search(150, 8, with_batch=False))
+        assert a == b
+
+    def test_finds_the_winning_move(self):
+        root = make_toy_mcts(batch_size=8).search(ToyState(("root",)), 200)
+        plain = make_toy_mcts().search(ToyState(("root",)), 200)
+        assert root.total_visits == 200
+        assert sample_move(root, greedy=True) == sample_move(plain, greedy=True)
+
+    def test_should_stop_is_checked_after_each_batch(self):
+        root = _WideGame().search(1000, 8, should_stop=lambda r: r.total_visits >= 50)
+        assert 50 <= root.total_visits < 58
+
+    def test_bad_batch_size(self):
+        with pytest.raises(ValueError, match="batch_size"):
+            make_toy_mcts(batch_size=0)

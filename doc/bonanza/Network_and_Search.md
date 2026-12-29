@@ -312,6 +312,30 @@ paper's behaviour (`None`) unless you pass a value.
 Matches recorded before release 0.0.1, such as v2 against v1 (208–0), were
 played without it.
 
+### `batch_size` — several positions per network call
+
+A GPU evaluates 8 positions together almost as fast as one. With
+`batch_size` above 1, the search first selects several leaves and then
+evaluates them in one call. Selection would normally pick the same leaf every
+time, because nothing changes until its result arrives. So each waiting path
+temporarily counts as a loss (**virtual loss**), which steers the next
+selection elsewhere.
+
+The price: each leaf is chosen without knowing the results of the others in
+its batch, so one simulation is worth less. Measured with v3 on an RTX 3060:
+
+| `batch_size` | 1 | 4 | 8 | 16 |
+|---|---|---|---|---|
+| Simulations per second | 223 | 342 | 369 | 386 |
+
+In a match at equal thinking time (165 simulations in batches of 8 against
+100 single ones, 204 games), batching scored 49.3%: −5 Elo, 95% interval −51
+to +40. The extra speed only made up for the weaker choices, so **the default
+is 1**. Not tested: long searches with thousands of simulations, where a batch
+is a much smaller part of the tree, and a milder penalty than a full loss.
+
+Turn it on with `--batch-size 8` in `match.py` or `usi_engine.py`.
+
 ---
 
 ## 6. Measuring Strength with Matches
