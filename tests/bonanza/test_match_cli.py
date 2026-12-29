@@ -103,3 +103,25 @@ class TestFpuReductionFlag:
         ])
         match.main()
         assert seen == [expected]
+
+
+class TestNumSimulationsBFlag:
+    @pytest.mark.parametrize("flags, expected", [
+        ([], (2, 2)),
+        (["--num-simulations-b", "3"], (2, 3)),
+    ])
+    def test_value_reaches_run_match(self, two_checkpoints, monkeypatch, flags, expected):
+        small, larger = two_checkpoints
+        seen = []
+
+        def spy(*args, **kwargs):
+            seen.append((kwargs["num_simulations"], kwargs["num_simulations_b"]))
+            return run_match(*args, **kwargs)
+
+        monkeypatch.setattr(match, "run_match", spy)
+        monkeypatch.setattr(sys, "argv", [
+            "match.py", "--network-a", small, "--network-b", larger,
+            "--num-games", "2", "--num-simulations", "2", "--move-limit", "2", *flags,
+        ])
+        match.main()
+        assert seen == [expected]

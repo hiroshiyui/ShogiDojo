@@ -183,6 +183,36 @@ class TestFpuReductionPlumbing:
         assert seen == [expected, expected]
 
 
+class TestSimulationsPerNetwork:
+    """Each network must search with its own simulation count."""
+
+    @pytest.mark.parametrize("sims_b, expected_b", [(None, 2), (5, 5)])
+    def test_each_network_gets_its_own_count(self, monkeypatch, sims_b, expected_b):
+        from shogi_dojo.bonanza import mcts
+
+        created, seen = [], []
+        original_init = mcts.MCTS.__init__
+        original_search = mcts.MCTS.search
+
+        def spy_init(self, *args, **kwargs):
+            original_init(self, *args, **kwargs)
+            created.append(self)          # run_match builds A first, then B
+
+        def spy_search(self, board, num_simulations, **kwargs):
+            seen.append(("AB"[created.index(self)], num_simulations))
+            return original_search(self, board, num_simulations=num_simulations, **kwargs)
+
+        monkeypatch.setattr(mcts.MCTS, "__init__", spy_init)
+        monkeypatch.setattr(mcts.MCTS, "search", spy_search)
+        net = _tiny_network()
+        # Two games, so each network plays both colors.
+        run_match(net, net, num_games=2, num_simulations=2, num_simulations_b=sims_b,
+                  move_limit=4)
+        assert [who for who, _ in seen[:2]] == ["A", "B"]
+        assert "B" in [who for who, _ in seen[len(seen) // 2:][:1]]   # B is Black in game 2
+        assert set(seen) == {("A", 2), ("B", expected_b)}
+
+
 class TestTerminalValueToWinner:
     @pytest.mark.parametrize("value, winner", [(-1.0, WHITE), (0.0, None), (1.0, BLACK)])
     def test_winner_for_each_outcome(self, monkeypatch, value, winner):

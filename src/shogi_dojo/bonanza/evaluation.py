@@ -104,13 +104,19 @@ def _play_one_game(
     move_limit: int,
     rng: np.random.Generator,
     temperature: float = 0.1,
+    num_simulations_white: Optional[int] = None,
 ) -> Optional[int]:
     """Play one game, return winner (BLACK, WHITE, or None for draw).
 
     ``mcts_black`` is used when it is Black's turn and ``mcts_white``
     when it is White's turn. Each MCTS has its own network bound via
     its evaluator.
+
+    ``num_simulations`` is the search size per move for both sides, unless
+    ``num_simulations_white`` gives White its own.
     """
+    if num_simulations_white is None:
+        num_simulations_white = num_simulations
     board = shogi.Board()
 
     def is_terminal_here(b: shogi.Board) -> tuple[bool, Optional[float]]:
@@ -130,10 +136,13 @@ def _play_one_game(
             # STM lost → the other side won.
             return WHITE if terminal_stm == BLACK else BLACK
 
-        mcts = mcts_black if board.turn == shogi.BLACK else mcts_white
+        if board.turn == shogi.BLACK:
+            mcts, simulations = mcts_black, num_simulations
+        else:
+            mcts, simulations = mcts_white, num_simulations_white
         root = mcts.search(
             board,
-            num_simulations=num_simulations,
+            num_simulations=simulations,
             dirichlet_alpha=None,   # no noise during evaluation
             dirichlet_epsilon=0.0,
             rng=rng,
@@ -154,6 +163,7 @@ def run_match(
     fpu_reduction: float | None = DEFAULT_FPU_REDUCTION,
     device: torch.device | str = "cpu",
     rng: Optional[np.random.Generator] = None,
+    num_simulations_b: Optional[int] = None,
 ) -> MatchResult:
     """Play ``num_games`` games between two networks, color-swapped.
 
@@ -166,7 +176,8 @@ def run_match(
         network_b: Second network.
         num_games: Total number of games. Rounded up to an even number
             so every game has a color-swapped partner.
-        num_simulations: MCTS simulations per move.
+        num_simulations: MCTS simulations per move, for both networks
+            unless ``num_simulations_b`` is given.
         c_puct: PUCT exploration constant.
         move_limit: Ply cap per game.
         temperature: Near-zero for sharp play, 1.0 for diverse play.
@@ -176,11 +187,17 @@ def run_match(
             :func:`~shogi_dojo.bonanza.mcts.first_play_value`.
         device: Inference device.
         rng: Optional NumPy RNG for reproducibility.
+        num_simulations_b: Simulations per move for network B only. Use it
+            for a match with equal *thinking time*: if A needs 3 times as
+            long per position as B, give B 3 times as many simulations.
+            ``None`` means the same as A.
 
     Returns:
         :class:`MatchResult` with win/loss/draw counts and Elo estimate.
     """
     rng = rng if rng is not None else np.random.default_rng()
+    if num_simulations_b is None:
+        num_simulations_b = num_simulations
 
     # Build one MCTS per network. They differ only in the evaluate_fn.
     eval_a = make_evaluate_fn(network_a, device=device)
@@ -219,6 +236,7 @@ def run_match(
             winner = _play_one_game(
                 mcts_black=mcts_a, mcts_white=mcts_b,
                 num_simulations=num_simulations,
+                num_simulations_white=num_simulations_b,
                 move_limit=move_limit,
                 rng=rng, temperature=temperature,
             )
@@ -226,7 +244,8 @@ def run_match(
         else:
             winner = _play_one_game(
                 mcts_black=mcts_b, mcts_white=mcts_a,
-                num_simulations=num_simulations,
+                num_simulations=num_simulations_b,
+                num_simulations_white=num_simulations,
                 move_limit=move_limit,
                 rng=rng, temperature=temperature,
             )

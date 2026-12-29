@@ -17,6 +17,13 @@ Usage:
         --network-b checkpoints/bonanza/bonanza_epoch_0050.pt \
         --num-games 200 --device cuda
 
+    # Equal thinking time instead of equal simulations: v3 needs ~3.3x as
+    # long per position as v2 on a CPU, so v2 (network B) searches more:
+    python scripts/bonanza/match.py \
+        --network-a checkpoints/bonanza_v3/bonanza_best_weights.pt \
+        --network-b checkpoints/bonanza_v2/bonanza_best.pt \
+        --num-simulations 200 --num-simulations-b 660 --device cuda
+
 See doc/bonanza/Network_and_Search.md §6 for guidance on
 match size and confidence.
 """
@@ -77,6 +84,10 @@ def main() -> None:
                         help="Total games to play (rounded up to even). Default 40.")
     parser.add_argument("--num-simulations", type=int, default=200,
                         help="MCTS simulations per move. Default 200.")
+    parser.add_argument("--num-simulations-b", type=int, default=None,
+                        help="MCTS simulations per move for network B only, e.g. "
+                             "to give a faster network equal thinking time. "
+                             "Default: same as --num-simulations.")
     parser.add_argument("--c-puct", type=float, default=1.5)
     parser.add_argument("--fpu-reduction", type=_fpu_value, default=DEFAULT_FPU_REDUCTION,
                         help="First Play Urgency penalty for untried moves. "
@@ -113,15 +124,17 @@ def main() -> None:
         args.network_b, args.num_blocks, args.num_filters, args.value_head_hidden,
     )
 
+    sims_b = args.num_simulations if args.num_simulations_b is None else args.num_simulations_b
     logging.info(
-        "Match config: %d games, %d MCTS sims/move, move_limit=%d, device=%s",
-        args.num_games, args.num_simulations, args.move_limit, args.device,
+        "Match config: %d games, MCTS sims/move A=%d B=%d, move_limit=%d, device=%s",
+        args.num_games, args.num_simulations, sims_b, args.move_limit, args.device,
     )
 
     result = run_match(
         net_a, net_b,
         num_games=args.num_games,
         num_simulations=args.num_simulations,
+        num_simulations_b=sims_b,
         c_puct=args.c_puct,
         fpu_reduction=args.fpu_reduction,
         move_limit=args.move_limit,
