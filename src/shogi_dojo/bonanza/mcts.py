@@ -406,6 +406,7 @@ class MCTS:
         dirichlet_alpha: float | None = None,
         dirichlet_epsilon: float = 0.0,
         rng: np.random.Generator | None = None,
+        should_stop: Callable[[], bool] | None = None,
     ) -> Node:
         """Run ``num_simulations`` MCTS simulations from ``root_state``.
 
@@ -423,6 +424,10 @@ class MCTS:
             dirichlet_epsilon: Mixture weight for the Dirichlet noise.
                 Ignored when ``dirichlet_alpha is None``.
             rng: Optional NumPy RNG for reproducibility in tests.
+            should_stop: Optional function asked after every simulation. The
+                search ends early when it returns ``True``, e.g. because
+                the time is up. At least one simulation always runs, so
+                there is always a move to play.
 
         Returns:
             The fully populated root :class:`Node`. Caller can read
@@ -448,6 +453,8 @@ class MCTS:
 
         for _ in range(num_simulations):
             self._simulate(root, root_fpu)
+            if should_stop is not None and should_stop():
+                break
 
         return root
 

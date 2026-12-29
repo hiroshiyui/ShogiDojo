@@ -147,6 +147,34 @@ class TestRunMatchIntegration:
         assert result.games_b_as_black == 2
 
 
+class TestEloInterval:
+    def test_contains_the_estimate(self):
+        r = MatchResult(wins_a=60, wins_b=30, draws=10)
+        low, high = r.elo_interval
+        assert low < r.elo_diff_a_minus_b < high
+
+    def test_known_value_at_fifty_percent(self):
+        # 200 decisive games at 50%: score 0.5 +/- 0.0693, about 48 Elo.
+        low, high = MatchResult(wins_a=100, wins_b=100, draws=0).elo_interval
+        assert high == pytest.approx(48.5, abs=0.5)
+        assert low == pytest.approx(-high)
+
+    def test_more_games_narrow_it(self):
+        few = MatchResult(wins_a=6, wins_b=4, draws=0).elo_interval
+        many = MatchResult(wins_a=600, wins_b=400, draws=0).elo_interval
+        assert many[1] - many[0] < few[1] - few[0]
+
+    def test_clean_sweep_gives_one_bound(self):
+        # The v2-v1 match: 208-0 means at least about +735 Elo.
+        low, high = MatchResult(wins_a=208, wins_b=0, draws=0).elo_interval
+        assert low == pytest.approx(735, abs=2)
+        assert high == float("inf")
+        assert MatchResult(wins_a=0, wins_b=208, draws=0).elo_interval == (-high, -low)
+
+    def test_no_games(self):
+        assert MatchResult(0, 0, 0).elo_interval == (float("-inf"), float("inf"))
+
+
 class TestFpuReductionPlumbing:
     """``fpu_reduction`` must reach the search."""
 
@@ -223,6 +251,4 @@ class TestTerminalValueToWinner:
         monkeypatch.setattr(
             evaluation, "is_terminal_fn", lambda board, move_limit: (True, value),
         )
-        assert evaluation._play_one_game(
-            None, None, num_simulations=1, move_limit=4, rng=None,
-        ) == winner
+        assert evaluation.play_game(None, None, move_limit=4) == winner

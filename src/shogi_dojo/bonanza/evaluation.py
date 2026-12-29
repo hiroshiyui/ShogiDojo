@@ -19,7 +19,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass
-from typing import Optional
+from typing import Optional, Protocol
 
 import numpy as np
 import shogi
@@ -34,12 +34,22 @@ from shogi_dojo.bonanza.rules import (
     make_evaluate_fn,
 )
 from shogi_dojo.bonanza.constants import BLACK, WHITE
+from shogi_dojo.bonanza.usi import DECLARE_WIN, RESIGN, Choice
 
 logger = logging.getLogger(__name__)
 
 # First Play Urgency penalty used in matches. With 200 simulations per move,
 # the v2 network plays about 300 Elo stronger with 0.25 than without it.
 DEFAULT_FPU_REDUCTION = 0.25
+
+
+def _elo_from_score(score: float) -> float:
+    """Elo difference that produces the given score share (0 to 1)."""
+    if score <= 0.0:
+        return float("-inf")
+    if score >= 1.0:
+        return float("inf")
+    return -400.0 * math.log10(1.0 / score - 1.0)
 
 
 @dataclass
@@ -81,12 +91,34 @@ class MatchResult:
         Returns +inf if A won everything, -inf if B won everything.
         At 50% score the difference is 0.
         """
+        return _elo_from_score(self.win_rate_a)
+
+    @property
+    def elo_interval(self) -> tuple[float, float]:
+        """95% confidence interval of :attr:`elo_diff_a_minus_b`.
+
+        If one side won every game, only one end is known: the other side's
+        true strength could be arbitrarily far away.
+
+        The formula treats the games as independent. If both players always
+        answer the same way, games repeat and the real uncertainty is larger.
+        """
+        n = self.total_games
+        if n == 0:
+            return float("-inf"), float("inf")
         s = self.win_rate_a
-        if s <= 0.0:
-            return float("-inf")
-        if s >= 1.0:
-            return float("inf")
-        return -400.0 * math.log10(1.0 / s - 1.0)
+        if s in (0.0, 1.0):
+            # "Rule of three" idea: with a true score of 0.05 ** (1 / n), a
+            # clean sweep would still happen 5% of the time.
+            limit = _elo_from_score(0.05 ** (1 / n))
+            return (limit, float("inf")) if s == 1.0 else (float("-inf"), -limit)
+        variance = (
+            self.wins_a * (1.0 - s) ** 2
+            + self.wins_b * s ** 2
+            + self.draws * (0.5 - s) ** 2
+        ) / n
+        margin = 1.96 * math.sqrt(variance / n)
+        return _elo_from_score(s - margin), _elo_from_score(s + margin)
 
     def summary(self) -> str:
         """Human-readable one-line summary for logging."""
@@ -97,59 +129,138 @@ class MatchResult:
         )
 
 
-def _play_one_game(
-    mcts_black: MCTS,
-    mcts_white: MCTS,
-    num_simulations: int,
-    move_limit: int,
-    rng: np.random.Generator,
-    temperature: float = 0.1,
-    num_simulations_white: Optional[int] = None,
-) -> Optional[int]:
-    """Play one game, return winner (BLACK, WHITE, or None for draw).
+class Player(Protocol):
+    """Anything that can play a match: a network or a USI engine."""
 
-    ``mcts_black`` is used when it is Black's turn and ``mcts_white``
-    when it is White's turn. Each MCTS has its own network bound via
-    its evaluator.
+    def new_game(self) -> None:
+        """Called before every game."""
 
-    ``num_simulations`` is the search size per move for both sides, unless
-    ``num_simulations_white`` gives White its own.
+    def choose_move(self, board: shogi.Board, moves: list[str]) -> Choice:
+        """Return a legal move, ``RESIGN`` or ``DECLARE_WIN``.
+
+        ``moves`` lists the whole game so far in USI notation.
+        """
+
+
+class NetworkPlayer:
+    """Plays with one of our networks and MCTS.
+
+    Args:
+        network: The network.
+        num_simulations: MCTS simulations per move.
+        temperature: Near-zero for sharp play, 1.0 for diverse play.
+        c_puct, fpu_reduction: Search settings, see :class:`MCTS`.
+        move_limit: Ply cap per game, so the search knows about it.
+        device: Inference device.
+        rng: Optional NumPy RNG for reproducibility.
     """
-    if num_simulations_white is None:
-        num_simulations_white = num_simulations
-    board = shogi.Board()
 
-    def is_terminal_here(b: shogi.Board) -> tuple[bool, Optional[float]]:
-        return is_terminal_fn(b, move_limit=move_limit)
+    def __init__(
+        self,
+        network: torch.nn.Module,
+        num_simulations: int = 200,
+        temperature: float = 0.1,
+        c_puct: float = 1.5,
+        fpu_reduction: float | None = DEFAULT_FPU_REDUCTION,
+        move_limit: int = DEFAULT_MOVE_LIMIT,
+        device: torch.device | str = "cpu",
+        rng: Optional[np.random.Generator] = None,
+    ):
+        self.num_simulations = num_simulations
+        self.temperature = temperature
+        self.rng = rng if rng is not None else np.random.default_rng()
+        self.mcts = MCTS(
+            evaluate_fn=make_evaluate_fn(network, device=device),
+            legal_moves_fn=legal_moves_fn,
+            apply_fn=apply_fn,
+            is_terminal_fn=lambda b: is_terminal_fn(b, move_limit=move_limit),
+            c_puct=c_puct,
+            fpu_reduction=fpu_reduction,
+        )
 
-    while True:
-        is_term, terminal_value = is_terminal_here(board)
-        if is_term:
-            # Determine winner. terminal_value is from the STM-at-terminal's
-            # perspective: -1 means STM lost, 0 means draw, and +1 means STM
-            # won because the opponent gave perpetual check.
-            if terminal_value == 0.0 or terminal_value is None:
-                return None
-            terminal_stm = BLACK if board.turn == shogi.BLACK else WHITE
-            if terminal_value > 0:
-                return terminal_stm
-            # STM lost → the other side won.
-            return WHITE if terminal_stm == BLACK else BLACK
+    def new_game(self) -> None:
+        pass    # every search starts from scratch, so there is nothing to reset
 
-        if board.turn == shogi.BLACK:
-            mcts, simulations = mcts_black, num_simulations
-        else:
-            mcts, simulations = mcts_white, num_simulations_white
-        root = mcts.search(
+    def choose_move(self, board: shogi.Board, moves: list[str]) -> Choice:
+        root = self.mcts.search(
             board,
-            num_simulations=simulations,
+            num_simulations=self.num_simulations,
             dirichlet_alpha=None,   # no noise during evaluation
             dirichlet_epsilon=0.0,
-            rng=rng,
+            rng=self.rng,
         )
-        # Near-greedy play for sharpness.
-        move = sample_move(root, temperature=temperature, greedy=False, rng=rng)
-        board = apply_fn(board, move)
+        return sample_move(root, temperature=self.temperature, greedy=False, rng=self.rng)
+
+
+def play_game(black: Player, white: Player, move_limit: int) -> Optional[int]:
+    """Play one game, return winner (BLACK, WHITE, or None for draw)."""
+    board = shogi.Board()
+    moves: list[str] = []
+
+    while True:
+        is_term, terminal_value = is_terminal_fn(board, move_limit=move_limit)
+        side_to_move, other_side = (
+            (BLACK, WHITE) if board.turn == shogi.BLACK else (WHITE, BLACK)
+        )
+        if is_term:
+            # terminal_value is from the perspective of the side to move:
+            # -1 means it lost, 0 means a draw, and +1 means it won because
+            # the opponent gave perpetual check.
+            if terminal_value == 0.0 or terminal_value is None:
+                return None
+            return side_to_move if terminal_value > 0 else other_side
+
+        choice = (black if side_to_move == BLACK else white).choose_move(board, moves)
+        if choice == RESIGN:
+            return other_side
+        if choice == DECLARE_WIN:
+            # rules.py does not implement the entering-king declaration yet
+            # (see doc/TODO.md), so we have to trust the player.
+            logger.warning("A player declared an entering-king win; accepted unchecked.")
+            return side_to_move
+        moves.append(choice.usi())
+        board = apply_fn(board, choice)
+
+
+def play_match(
+    player_a: Player,
+    player_b: Player,
+    num_games: int,
+    move_limit: int = DEFAULT_MOVE_LIMIT,
+) -> MatchResult:
+    """Play games in color-swapped pairs, A being Black in the first of each.
+
+    This cancels out whatever opening-color advantage exists in Shogi.
+    ``num_games`` is rounded up to an even number so that every game has a
+    partner.
+    """
+    num_games += num_games % 2
+    result = MatchResult(wins_a=0, wins_b=0, draws=0)
+    for game_idx in range(num_games):
+        a_plays_black = game_idx % 2 == 0
+        player_a.new_game()
+        player_b.new_game()
+        if a_plays_black:
+            winner = play_game(player_a, player_b, move_limit)
+            result.games_a_as_black += 1
+        else:
+            winner = play_game(player_b, player_a, move_limit)
+            result.games_b_as_black += 1
+
+        if winner is None:
+            result.draws += 1
+        elif (winner == BLACK) == a_plays_black:
+            result.wins_a += 1
+        else:
+            result.wins_b += 1
+
+        if (game_idx + 1) % 10 == 0:
+            logger.info(
+                "  match progress: %d/%d games complete  "
+                "(A:%d W, B:%d W, %d D)",
+                game_idx + 1, num_games, result.wins_a, result.wins_b, result.draws,
+            )
+    return result
 
 
 def run_match(
@@ -199,83 +310,14 @@ def run_match(
     if num_simulations_b is None:
         num_simulations_b = num_simulations
 
-    # Build one MCTS per network. They differ only in the evaluate_fn.
-    eval_a = make_evaluate_fn(network_a, device=device)
-    eval_b = make_evaluate_fn(network_b, device=device)
+    def player(network: torch.nn.Module, simulations: int) -> NetworkPlayer:
+        return NetworkPlayer(
+            network, simulations, temperature=temperature, c_puct=c_puct,
+            fpu_reduction=fpu_reduction, move_limit=move_limit, device=device, rng=rng,
+        )
 
-    mcts_a = MCTS(
-        evaluate_fn=eval_a,
-        legal_moves_fn=legal_moves_fn,
-        apply_fn=apply_fn,
-        is_terminal_fn=lambda b: is_terminal_fn(b, move_limit=move_limit),
-        c_puct=c_puct,
-        fpu_reduction=fpu_reduction,
-    )
-    mcts_b = MCTS(
-        evaluate_fn=eval_b,
-        legal_moves_fn=legal_moves_fn,
-        apply_fn=apply_fn,
-        is_terminal_fn=lambda b: is_terminal_fn(b, move_limit=move_limit),
-        c_puct=c_puct,
-        fpu_reduction=fpu_reduction,
-    )
-
-    # Round num_games up to even so pairs are balanced.
-    if num_games % 2 == 1:
-        num_games += 1
-
-    wins_a = 0
-    wins_b = 0
-    draws = 0
-    games_a_as_black = 0
-    games_b_as_black = 0
-
-    for game_idx in range(num_games):
-        a_plays_black = (game_idx % 2 == 0)
-        if a_plays_black:
-            winner = _play_one_game(
-                mcts_black=mcts_a, mcts_white=mcts_b,
-                num_simulations=num_simulations,
-                num_simulations_white=num_simulations_b,
-                move_limit=move_limit,
-                rng=rng, temperature=temperature,
-            )
-            games_a_as_black += 1
-        else:
-            winner = _play_one_game(
-                mcts_black=mcts_b, mcts_white=mcts_a,
-                num_simulations=num_simulations_b,
-                num_simulations_white=num_simulations,
-                move_limit=move_limit,
-                rng=rng, temperature=temperature,
-            )
-            games_b_as_black += 1
-
-        # Attribute the win to the correct network.
-        if winner is None:
-            draws += 1
-        elif winner == BLACK:
-            if a_plays_black:
-                wins_a += 1
-            else:
-                wins_b += 1
-        else:   # winner == WHITE
-            if a_plays_black:
-                wins_b += 1
-            else:
-                wins_a += 1
-
-        if (game_idx + 1) % 10 == 0:
-            logger.info(
-                "  match progress: %d/%d games complete  "
-                "(A:%d W, B:%d W, %d D)",
-                game_idx + 1, num_games, wins_a, wins_b, draws,
-            )
-
-    return MatchResult(
-        wins_a=wins_a,
-        wins_b=wins_b,
-        draws=draws,
-        games_a_as_black=games_a_as_black,
-        games_b_as_black=games_b_as_black,
+    return play_match(
+        player(network_a, num_simulations),
+        player(network_b, num_simulations_b),
+        num_games, move_limit,
     )

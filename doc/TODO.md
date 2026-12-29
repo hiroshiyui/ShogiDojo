@@ -14,6 +14,10 @@ improve the search, then expert iteration (see "Beyond Bonanza" below).
   better (56.43% against 54.33%) but takes ~3.3× as long per position on
   a CPU. Play one match with equal simulations and one with equal
   thinking time, and time `bonanza_v3.onnx` on a real phone.
+- [ ] **Get a Floodgate rating for v3.** Let it play there through ShogiHome
+  and `shogidojo-v3.sh` (steps in `doc/bonanza/Network_and_Search.md`
+  section 6). Alternative without the server: `match_usi.py` against an
+  engine with a known rating, e.g. gikou at depths 1 to 7.
 - [ ] **Fine-tune v3 with engine evaluations.** v3 was trained with
   `eval_weight: 0.0`, so its value head learned only from game results.
   Those are noisy: one late blunder marks every earlier position of that

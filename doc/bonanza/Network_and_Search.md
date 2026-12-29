@@ -335,6 +335,74 @@ Games are played in color-swapped pairs to cancel the first-move advantage.
 | 200   |     ±50              | Routine regression check                      |
 | 1,000 |     ±20              | Confirming small claimed improvements         |
 
+### Matches Against Other Engines (USI)
+
+A match between our own networks shows only which one is better. To place a
+network on a public scale, play it against an engine with a known rating:
+
+```bash
+python scripts/bonanza/match_usi.py --device cuda --num-games 100 \
+    --network checkpoints/bonanza_v3/bonanza_best_weights.pt \
+    --engine /path/to/engine --engine-option Threads=1 \
+    --go "depth 3" --engine-rating 2639
+```
+
+The two programs talk through **USI** (Universal Shogi Interface), the text
+protocol most Shogi software uses; `src/shogi_dojo/bonanza/usi.py` explains
+it. The tool prints the Elo difference with a 95% interval and, given
+`--engine-rating`, an estimated rating for the network.
+
+[Floodgate's rating list](https://wdoor.c.u-tokyo.ac.jp/shogi/x/players-floodgate.html)
+contains engines with fixed settings that suit this. On 2026-12-29:
+
+| Engine | Search limit | Rating |
+|---|---|---|
+| gikou | depth 1 / 3 / 5 / 7 | 2269 / 2639 / 2791 / 3105 |
+| Suisho5 (`Suisho5_750_473stb_1000k`) | probably 1M nodes, judging by its name | 3406 |
+
+The estimate holds only if the engine is set up like the rated one. Use
+several opponents, and prefer those the network scores 25-75% against.
+
+### Playing Against a Network in a Shogi App
+
+`scripts/bonanza/usi_engine.py` is the other direction: it turns a checkpoint
+into a USI engine for Shogi apps. For v3 there is a ready start script,
+`scripts/bonanza/shogidojo-v3.sh`:
+
+1. Install a USI app, for example
+   [ShogiHome](https://sunfish-shogi.github.io/shogihome/) (将棋ホーム).
+2. In its engine settings, add `shogidojo-v3.sh` as a new engine.
+3. Start a game against it, or use it to analyse a position.
+
+The engine uses the GPU if there is one. If the app sends a clock, the engine
+decides by itself how long to think; otherwise it stops after the number of
+`Simulations` in its engine settings.
+
+### Getting a Real Rating on Floodgate
+
+[Floodgate](https://wdoor.c.u-tokyo.ac.jp/shogi/docs/floodgate/) is the public
+server our training games come from. Programs play each other there around the
+clock and receive a rating. ShogiHome can connect a USI engine to it, so no
+extra code is needed. Its connection settings (checked on 2026-12-29):
+
+| Setting | Value |
+|---|---|
+| Host, port | `wdoor.c.u-tokyo.ac.jp`, `4081` |
+| ID | Any name no other program uses, e.g. `ShogiDojo-v3`; no registration |
+| Password | `floodgate-300-10F,trip`, with `trip` replaced by your own text |
+
+- **Never use a real password as `trip`.** It is sent unencrypted. Its only
+  purpose is to tell apart programs with the same name, so keep it the same
+  for every session.
+- Games are public and start around minute 0 and 30 of every hour. A rating
+  appears after about 15 games, so plan for 8 hours or more.
+- Do not train or preprocess on the same computer meanwhile: v3 would
+  search fewer positions and get a rating that is too low.
+- The rating belongs to the network *and* the computer it ran on. Write down
+  both, and use a new ID for a different network or computer.
+- v3 cannot claim an entering-king win yet (see `doc/TODO.md`), which may
+  cost it some games.
+
 ### Repetition
 
 `rules.py` ends a game at the fourth occurrence of a position. It is a
