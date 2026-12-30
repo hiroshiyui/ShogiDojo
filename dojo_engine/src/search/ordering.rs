@@ -8,7 +8,9 @@
 //! 2. captures and promotions: a valuable victim taken by a cheap piece first
 //! 3. "killers": quiet moves that refuted a neighbouring position
 //! 4. other quiet moves, by how often they were good before ("history")
+//! 5. captures that lose material, such as a rook for a protected pawn
 
+use crate::bitboard::Bitboard;
 use crate::movegen::{MoveList, allowed_squares, promotion_zone};
 use crate::position::Position;
 use crate::types::{Color, Kind, Move};
@@ -51,6 +53,60 @@ pub fn is_pointless(position: &Position, mv: Move) -> bool {
     matches!(kind, Kind::Pawn | Kind::Bishop | Kind::Rook)
         && (zone.contains(from) || zone.contains(mv.to()))
         && allowed_squares(kind, us).contains(mv.to())
+}
+
+/// If both players now capture on the target square as long as it pays, does
+/// this move gain at least `threshold`? ("static exchange evaluation")
+///
+/// Taking a protected pawn with a rook looks like a gain of a pawn, but really
+/// costs a rook. This sees it without a search. Pins and promotions while
+/// recapturing are ignored.
+pub fn exchange_gains(position: &Position, mv: Move, threshold: i32) -> bool {
+    let to = mv.to();
+    let mut kind = moving_kind(position, mv);
+    let mut gain = position.piece_on(to).map_or(0, |piece| value(piece.kind));
+    if mv.is_promotion() {
+        let promoted = kind.promoted().expect("a piece that can promote");
+        gain += value(promoted) - value(kind);
+        kind = promoted;
+    }
+    // `balance`: what the player who just captured has above the threshold.
+    let mut balance = gain - threshold;
+    if balance < 0 {
+        return false; // not enough even if nothing is taken back
+    }
+    balance -= value(kind);
+    if balance >= 0 {
+        return true; // enough even if the piece is lost
+    }
+    let mut occupied = position.occupied() | Bitboard::of(to);
+    if let Some(from) = mv.from() {
+        occupied ^= Bitboard::of(from);
+    }
+    let us = position.side_to_move();
+    let mut side = us.other();
+    loop {
+        // Capture with the cheapest piece. Removing it from `occupied` may open
+        // the line of a piece behind it.
+        let attackers = position.attackers_to(to, side, occupied) & occupied;
+        let cheapest = attackers
+            .map(|square| (square, position.piece_on(square).expect("an attacker").kind))
+            .min_by_key(|&(_, kind)| value(kind));
+        // Whoever cannot, or need not, continue has lost this exchange.
+        let Some((square, kind)) = cheapest else { return side != us };
+        occupied ^= Bitboard::of(square);
+        if kind == Kind::King {
+            // The king may not capture a protected piece.
+            let protected =
+                !(position.attackers_to(to, side.other(), occupied) & occupied).is_empty();
+            return if protected { side != us } else { side == us };
+        }
+        balance = -balance - 1 - value(kind);
+        if balance >= 0 {
+            return side == us;
+        }
+        side = side.other();
+    }
 }
 
 /// Remembers which quiet moves were good.
@@ -146,7 +202,9 @@ impl<'a> Picker<'a> {
             } else if noisy {
                 let victim = position.piece_on(mv.to()).map_or(0, |piece| value(piece.kind));
                 let promotion = if mv.is_promotion() { 400 } else { 0 };
-                (1 << 20) + 16 * (victim + promotion) - value(kind)
+                // A capture that loses material goes to the very end.
+                let class = if exchange_gains(position, mv, 0) { 1 << 20 } else { -(1 << 20) };
+                class + 16 * (victim + promotion) - value(kind)
             } else if mv == killers[0] {
                 (1 << 19) + 1
             } else if mv == killers[1] {
@@ -167,5 +225,36 @@ impl Iterator for Picker<'_> {
         let best = (0..self.ranks.len()).max_by_key(|&i| self.ranks[i])?;
         let (_, index) = self.ranks.swap_remove(best);
         Some(self.moves[index as usize])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The exact result of the exchange, found by trying thresholds.
+    fn gain(sfen: &str, mv: &str) -> i32 {
+        let position: Position = sfen.parse().unwrap();
+        let mv = position.parse_move(mv).unwrap();
+        (-3000..3000).rev().find(|&t| exchange_gains(&position, mv, t)).unwrap()
+    }
+
+    #[test]
+    fn exchanges() {
+        let (pawn, silver, rook) = (value(Kind::Pawn), value(Kind::Silver), value(Kind::Rook));
+        // An unprotected pawn.
+        assert_eq!(gain("4k4/9/9/9/4p4/9/9/9/K3R4 b - 1", "5i5e"), pawn);
+        // Protected by a lance: the rook is lost for it.
+        assert_eq!(gain("4k4/9/9/4l4/4p4/9/9/9/K3R4 b - 1", "5i5e"), pawn - rook);
+        // A second rook behind the first wins the silver that takes it.
+        let two = "4k4/9/5s3/4p4/9/4R4/9/9/K3R4 b - 1";
+        assert_eq!(gain(two, "5f5d"), pawn - rook + silver);
+        // The king protects the pawn...
+        assert_eq!(gain("9/4k4/4p4/9/9/9/9/9/K3R4 b - 1", "5i5c"), pawn - rook);
+        // ... but may not take a protected piece.
+        let guarded = "9/4k4/4p4/9/9/9/9/4R4/K3R4 b - 1";
+        assert_eq!(gain(guarded, "5h5c"), pawn);
+        // A silver dropped where a pawn attacks it.
+        assert_eq!(gain("4k4/9/4p4/9/9/9/9/9/K8 b S 1", "S*5d"), -silver);
     }
 }

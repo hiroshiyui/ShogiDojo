@@ -22,8 +22,8 @@
 //! until the position is quiet.
 //!
 //! **Selective search.** Alpha-beta never changes the result. To look much
-//! deeper, the search also skips what is *probably* useless, see `far_ahead`
-//! and `reduction`. Such a technique stays only if it wins a match
+//! deeper, the search also skips what is *probably* useless, see `guess` in
+//! `node`, `far_ahead` and `reduction`. Such a technique stays only if it wins a match
 //! (`src/bin/dojo_match.rs`).
 //!
 //! The other modules: [`table`] remembers positions, [`ordering`] sorts the
@@ -38,7 +38,7 @@ use crate::nnue::{Evaluator, Network};
 use crate::position::Position;
 use crate::rules::{Repetition, can_declare_win, repeats};
 use crate::types::Move;
-use ordering::{History, Picker, is_noisy};
+use ordering::{History, Picker, exchange_gains, is_noisy};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use table::{Bound, Entry, Table};
@@ -124,7 +124,7 @@ pub fn search(
     let mut best = Report { line: vec![moves[0]], ..nothing };
     let last_depth = limits.depth.unwrap_or(MAX_PLY as i32 - 1).clamp(1, MAX_PLY as i32 - 1);
     for depth in 1..=last_depth {
-        let score = searcher.node(-INFINITE, INFINITE, depth, 0);
+        let score = searcher.root(best.score, depth);
         if searcher.stopped {
             break; // this depth is incomplete, so keep the previous result
         }
@@ -172,6 +172,32 @@ struct Searcher<'a> {
 }
 
 impl Searcher<'_> {
+    /// Search from the root. The score is usually close to that of the previous
+    /// depth, and a small window around it lets the search skip more. If the
+    /// score falls outside, search again with a wider window ("aspiration
+    /// windows").
+    fn root(&mut self, previous: i32, depth: i32) -> i32 {
+        if depth < 5 {
+            return self.node(-INFINITE, INFINITE, depth, 0);
+        }
+        let mut width = 40;
+        let mut alpha = (previous - width).max(-INFINITE);
+        let mut beta = (previous + width).min(INFINITE);
+        loop {
+            let score = self.node(alpha, beta, depth, 0);
+            width *= 3;
+            if self.stopped {
+                return score;
+            } else if score <= alpha && alpha > -INFINITE {
+                alpha = (score - width).max(-INFINITE);
+            } else if score >= beta && beta < INFINITE {
+                beta = (score + width).min(INFINITE);
+            } else {
+                return score;
+            }
+        }
+    }
+
     fn play(&mut self, mv: Move) {
         self.evaluator.play(&self.position, mv);
         self.position.play(mv);
@@ -253,20 +279,17 @@ impl Searcher<'_> {
         let only_testing = beta - alpha == 1;
         let key = self.position.key();
         let known = self.table.get(key);
-        if let Some(entry) = known.filter(|entry| only_testing && entry.depth >= depth) {
-            let score = score_from_table(entry.score, ply);
-            let decides = match entry.bound {
-                Bound::Exact => true,
-                Bound::Lower => score >= beta,
-                Bound::Upper => score <= alpha,
-            };
-            if decides {
-                return score;
-            }
+        if let Some(entry) = known.filter(|entry| only_testing && entry.depth >= depth)
+            && let Some(score) = decisive_score(entry, alpha, beta, ply)
+        {
+            return score;
         }
 
-        if self.selective && only_testing && !in_check && !root && beta.abs() < MATE_LIMIT {
-            if let Some(score) = self.far_ahead(beta, depth, ply) {
+        // Here, a wrong guess does little harm, so guessing is allowed.
+        let guess = self.selective && only_testing && !in_check && !root;
+        let evaluation = if guess { self.evaluate() } else { -INFINITE };
+        if guess && beta.abs() < MATE_LIMIT {
+            if let Some(score) = self.far_ahead(evaluation, beta, depth, ply) {
                 return score;
             }
             if self.stopped {
@@ -286,6 +309,16 @@ impl Searcher<'_> {
         let mut quiet_tried = Vec::new();
         for (number, mv) in picker.enumerate() {
             let quiet = !is_noisy(&self.position, mv);
+            // Near the end of the line, skip quiet moves if we are so far behind
+            // that they will not help ("futility pruning"), or if many moves
+            // have already failed ("late move pruning"). But never while we are
+            // being mated: then every move must be tried.
+            if guess && quiet && depth <= 6 && best > -MATE_LIMIT {
+                let hopeless = evaluation + 100 + 120 * depth <= alpha;
+                if hopeless || number as i32 > 4 + 2 * depth * depth {
+                    continue;
+                }
+            }
             self.play(mv);
             let mut score;
             if number == 0 {
@@ -332,23 +365,27 @@ impl Searcher<'_> {
                 quiet_tried.push(mv);
             }
         }
+        self.store(best_move, best, depth, old_alpha, beta, ply);
+        best
+    }
+
+    /// Remember the result of searching this position with this window.
+    fn store(&self, mv: Move, best: i32, depth: i32, alpha: i32, beta: i32, ply: usize) {
         let bound = if best >= beta {
             Bound::Lower
-        } else if best > old_alpha {
+        } else if best > alpha {
             Bound::Exact
         } else {
             Bound::Upper
         };
         let score = score_to_table(best, ply);
-        self.table.put(key, Entry { mv: best_move, score, depth, bound });
-        best
+        self.table.put(self.position.key(), Entry { mv, score, depth, bound });
     }
 
     /// Is this position so good for the side to move that we can stop here? If
     /// so, returns a score of at least `beta`. This is a guess that is wrong now
     /// and then, but the time saved makes the search much deeper.
-    fn far_ahead(&mut self, beta: i32, depth: i32, ply: usize) -> Option<i32> {
-        let evaluation = self.evaluate();
+    fn far_ahead(&mut self, evaluation: i32, beta: i32, depth: i32, ply: usize) -> Option<i32> {
         // Ahead by about a pawn for every move left to search: the opponent
         // will hardly catch up ("reverse futility pruning").
         if depth <= 6 && evaluation - 100 * depth >= beta {
@@ -383,6 +420,13 @@ impl Searcher<'_> {
         if ply >= MAX_PLY {
             return self.evaluate();
         }
+        // Even a deeper result from the table is welcome here.
+        let known = self.table.get(self.position.key()).filter(|_| self.selective);
+        if let Some(entry) = known.filter(|_| beta - alpha == 1)
+            && let Some(score) = decisive_score(entry, alpha, beta, ply)
+        {
+            return score;
+        }
         // When in check, all moves must be tried, and passing is no option.
         let in_check = self.position.in_check();
         let mut best = -MATE + ply as i32;
@@ -398,8 +442,15 @@ impl Searcher<'_> {
         if moves.is_empty() {
             return -MATE + ply as i32;
         }
-        let picker = Picker::new(&self.position, &moves, Move::NONE, &self.history, ply, !in_check);
+        let first = known.map_or(Move::NONE, |entry| entry.mv);
+        let picker = Picker::new(&self.position, &moves, first, &self.history, ply, !in_check);
+        let old_alpha = alpha;
+        let mut best_move = Move::NONE;
         for mv in picker {
+            // A capture that loses material hardly ever helps.
+            if self.selective && !in_check && !exchange_gains(&self.position, mv, 0) {
+                continue;
+            }
             self.play(mv);
             let score = -self.quiescence(-beta, -alpha, ply + 1);
             self.undo();
@@ -409,11 +460,15 @@ impl Searcher<'_> {
             best = best.max(score);
             if score > alpha {
                 alpha = score;
+                best_move = mv;
                 self.remember_line(mv, ply);
                 if alpha >= beta {
                     break;
                 }
             }
+        }
+        if self.selective {
+            self.store(best_move, best, 0, old_alpha, beta, ply);
         }
         best
     }
@@ -425,6 +480,18 @@ impl Searcher<'_> {
         here[ply].push(mv);
         here[ply].extend_from_slice(&next[0]);
     }
+}
+
+/// The score of a known position, if it already answers the question asked by
+/// the window from `alpha` to `beta`.
+fn decisive_score(entry: Entry, alpha: i32, beta: i32, ply: usize) -> Option<i32> {
+    let score = score_from_table(entry.score, ply);
+    let decides = match entry.bound {
+        Bound::Exact => true,
+        Bound::Lower => score >= beta,
+        Bound::Upper => score <= alpha,
+    };
+    decides.then_some(score)
 }
 
 /// How much less deeply to search the move with this number (0 is the first).

@@ -36,7 +36,7 @@ removing it and playing thousands of games. The values are from the comments in
 | Adjusting LMR by history | ~30 | ~30 | **missing** |
 | ProbCut | ~10 | ~4 | missing |
 | Check extensions | ~2 | ~1 | has it, for *every* check |
-| Less depth without a table move (#8) | ~1 | ~3 | on trial |
+| Less depth without a table move (#8) | ~1 | ~3 | tried, left out |
 | Razoring | ~1 | – | missing |
 
 How to read these numbers:
@@ -101,10 +101,11 @@ The matches at 60 ms per move agree quite well with Stockfish's order of size:
 | Reverse futility pruning (#3) | +124 (+51 to +208) | |
 | Late move reductions (#2) | +93 (+35 to +157) | |
 | Null move pruning (#1) | +46 (+9 to +83) | |
-| #4, #5 and #6 together | +150 (+76 to +241) | only +17 to +26 each on their own |
-| Less depth without a table move (#8) | +57 with #7, about +14 without | small, as in Stockfish |
+| #4, #5 and #6 together | +94 (+37 to +157) | only +17 to +26 each on their own |
+| Skipping captures that lose material (#9) | +33 (+7 to +60) | +77 with the faulty #7 |
+| Less depth without a table move (#8) | +10 (-11 to +32) | small, as in Stockfish; +57 with the faulty #7; +8 (-15 to +32) with #4–6 |
 
-The last two rows teach something: a technique's value depends on the others
+The last three rows teach something: a technique's value depends on the others
 around it. A surprising single result deserves a second look.
 
 ## The list

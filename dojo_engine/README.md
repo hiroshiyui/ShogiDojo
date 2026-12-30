@@ -66,9 +66,18 @@ Results so far, at 60 ms per move with a K-P network (2026-12-30):
 
 | Technique | Games | Score | Elo (95% interval) |
 |---|---|---|---|
-| Null move pruning | 280 | 56.8% | +47 (+9 to +88) |
+| Null move pruning | 322 | 56.5% | +46 (+9 to +83) |
 | Late move reductions | 122 | 63.1% | +93 (+35 to +157) |
 | Reverse futility pruning | 82 | 67.1% | +124 (+51 to +208) |
+| Skipping captures that lose material | 608 | 54.8% | +33 (+7 to +60) |
+| Futility and late move pruning, aspiration windows, and the table in the quiescence search, together | 136 | 63.2% | +94 (+37 to +157) |
+
+Tried and left out:
+
+| Technique | Games | Score | Elo (95% interval) |
+|---|---|---|---|
+| Ignoring captures that cannot help enough (without exceptions) | 90 | 39.4% | -74 (-151 to -4) |
+| Less depth without a move from the table | 1000 | 51.5% | +10 (-11 to +32) |
 
 What to try next, and why:
 [Search_Techniques.md](../doc/nnue/Search_Techniques.md).
@@ -99,7 +108,8 @@ cargo build --release --bin dojo_usi      # target/release/dojo_usi
 | `FV_SCALE` | 16 | Divides the scores: 16 for our networks, 24 for Suisho5's |
 | `NetworkDelay` | 100 | Milliseconds of each move kept back for delays |
 
-On one core of the Nokia G50 it searches about 350,000 positions per second
+On one core of the Nokia G50 it searches about 500,000 positions per second. In
+two test positions it looked 17 and 21 moves ahead within 7 seconds
 (2026-12-30).
 
 ## Testing

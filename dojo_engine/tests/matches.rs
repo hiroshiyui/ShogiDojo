@@ -1,12 +1,18 @@
 //! The match program, with our own engine on both sides.
 
+#[cfg(not(target_os = "android"))]
 #[allow(dead_code)]
 mod common;
 
 use dojo_engine::Position;
+#[cfg(not(target_os = "android"))]
 use dojo_engine::nnue::features::FeatureSet;
+#[cfg(not(target_os = "android"))]
 use std::process::Command;
 
+/// Not on a phone: `tools/phone.sh` copies only the test program there, not the
+/// two programs that this test starts.
+#[cfg(not(target_os = "android"))]
 #[test]
 fn plays_a_match() {
     let name = format!("dojo_match_test_{}.bin", std::process::id());
