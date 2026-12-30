@@ -70,6 +70,9 @@ Results so far, at 60 ms per move with a K-P network (2026-12-30):
 | Late move reductions | 122 | 63.1% | +93 (+35 to +157) |
 | Reverse futility pruning | 82 | 67.1% | +124 (+51 to +208) |
 
+What to try next, and why:
+[Search_Techniques.md](../doc/nnue/Search_Techniques.md).
+
 To test a change, keep the program from before it and let both play:
 
 ```bash

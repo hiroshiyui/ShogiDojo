@@ -15,6 +15,7 @@ New members should start with the [Bonanza reference](doc/bonanza/Bonanza_Refere
 | [Deployment.md](doc/bonanza/Deployment.md) | How to use an exported network outside Python |
 | [NNUE_Training.md](doc/nnue/NNUE_Training.md) | NNUE networks: data, training, use in YaneuraOu |
 | [dojo_engine](dojo_engine/README.md) | The Rust engine: rules, evaluation, search, USI program |
+| [Search_Techniques.md](doc/nnue/Search_Techniques.md) | What to try next in the engine's search, and why |
 | [TODO.md](doc/TODO.md) | Roadmap |
 
 Earlier revisions also contained a different NNUE pipeline and an AlphaZero self-play pipeline. They were removed before release 0.0.1 and remain in the git history (last present in commit `ddfc657`).

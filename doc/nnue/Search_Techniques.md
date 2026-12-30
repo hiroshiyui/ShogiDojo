@@ -1,0 +1,139 @@
+# Which search techniques should dojo_engine try next?
+
+The first techniques in `dojo_engine` were picked from general knowledge. This
+document replaces that by evidence: what other engines measured, what is
+special about Shogi, and what our own engine needs. It ends with an ordered
+list. Whatever we choose, the rule stays the same: **a technique is kept only if
+it wins a match against the version without it.**
+
+Written on 2026-12-30.
+
+## Words used here
+
+- **Elo**: a difference in strength. +20 Elo means a score of about 53%, +100
+  about 64%, +200 about 76%.
+- **Pruning**: not searching a move at all. **Reduction**: searching it less
+  deeply. **Extension**: searching it more deeply.
+- **Quiet move**: neither a capture nor a pawn promotion.
+- **Quiescence search**: the capture-only search at the end of each line.
+
+## Source 1: Stockfish (chess)
+
+Older versions of Stockfish note beside each step what it was worth, found by
+removing it and playing thousands of games. The values are from the comments in
+`src/search.cpp` of [Stockfish 11](https://github.com/official-stockfish/Stockfish/blob/sf_11/src/search.cpp)
+(2020) and [Stockfish 15](https://github.com/official-stockfish/Stockfish/blob/sf_15/src/search.cpp) (2022).
+
+| Technique | SF 11 | SF 15 | dojo_engine |
+|---|---|---|---|
+| Late move reductions (LMR) | ~200 | ~98 | has it |
+| Pruning at shallow depth, all kinds together | ~200 | ~98 | part of it (#4) |
+| – of this: captures and moves that lose material (SEE) | ~45 | ~12 | **missing** |
+| – of this: moves with a bad history | ~20 | ~2 | **missing** |
+| Singular extensions | ~70 | ~58 | **missing** |
+| Reverse futility pruning ("child node") | ~50 | ~25 | has it |
+| Null move pruning | ~40 | ~22 | has it |
+| Adjusting LMR by history | ~30 | ~30 | **missing** |
+| ProbCut | ~10 | ~4 | missing |
+| Check extensions | ~2 | ~1 | has it, for *every* check |
+| Less depth without a table move (#8) | ~1 | ~3 | on trial |
+| Razoring | ~1 | – | missing |
+
+How to read these numbers:
+
+- They are for a complete, finely tuned engine. In a young engine like ours the
+  same technique can be worth much more or less.
+- They overlap: if one technique is missing, another does part of its work. So
+  they must not be added up.
+- Chess is not Shogi.
+
+They are still a good guide to the *order of size*. Stockfish also measured that
+[1% more speed is worth about 2 Elo](https://github.com/official-stockfish/Stockfish/wiki/Useful-data)
+in fast games, so plain speed counts too.
+
+## Source 2: YaneuraOu (Shogi)
+
+We read the search of [YaneuraOu](https://github.com/yaneurao/YaneuraOu) v9.40
+(`yaneuraou-search.cpp`) for ideas, and write our own code. It follows
+Stockfish, and its comments explain where Shogi is different:
+
+- **Mate in one at the start of the quiescence search**: measured at **+37 Elo**
+  at 1 second and +35 at 6 seconds per move (2016). Chess engines do not need
+  this. In Shogi, dropped pieces make sudden mates common.
+- **Extending every check is dangerous.** With pieces in hand, a player can give
+  check many times in a row, and the search explodes. Our engine does extend
+  every check.
+- **Singular extensions need a larger margin** than in chess. In most Shogi
+  positions one move is much better than the rest, so with the chess value
+  nearly every move would be extended. Its advice: set it so that about 10% of
+  moves count as singular.
+- **Moves that lose material may still lead to mate**, so prune them with care.
+- **Ignoring captures that cannot help enough** (our failed #7) makes exceptions
+  for checks and for taking back a piece. It can change the strength by about 30
+  Elo if done badly. Ours made no such exceptions, which may be why it lost 74.
+- **The check of a null move by a second search is not needed**: positions where
+  passing would be best are much rarer than in chess.
+
+## Source 3: our own engine
+
+50 openings, 300,000 positions each, on a PC that was busy with matches:
+
+| | #1–3, 8, 9 | and #4–6 |
+|---|---|---|
+| Average depth | 9.9 | 12.5 |
+| Positions in the quiescence search | 58% | 45% |
+| Cutoffs by the first move tried | 92% | 90% |
+| Positions per second | 1.43 million | 0.97 million |
+
+- **Move ordering is already good**: about 90% of cutoffs come from the first
+  move. Better ordering alone will not bring much. History is still promising
+  for *deciding how much to reduce*.
+- **About half of all work is the quiescence search**, so improving or
+  shortening it pays.
+- **The new techniques lower the speed** by a third: more of the remaining work
+  is in expensive positions with many legal moves. Generating moves in stages
+  (captures first, the rest only if needed) could win some of this back.
+
+The matches at 60 ms per move agree quite well with Stockfish's order of size:
+
+| Technique | Our result | Remark |
+|---|---|---|
+| Reverse futility pruning (#3) | +124 (+51 to +208) | |
+| Late move reductions (#2) | +93 (+35 to +157) | |
+| Null move pruning (#1) | +46 (+9 to +83) | |
+| #4, #5 and #6 together | +150 (+76 to +241) | only +17 to +26 each on their own |
+| Less depth without a table move (#8) | +57 with #7, about +14 without | small, as in Stockfish |
+
+The last two rows teach something: a technique's value depends on the others
+around it. A surprising single result deserves a second look.
+
+## The list
+
+Ordered by expected gain, and by how sure we are of it, against the work.
+
+| | Technique | Why | Work |
+|---|---|---|---|
+| 1 | **Extend fewer checks** (or none) | Shogi-specific warning; almost worthless in chess; we extend all | tiny |
+| 2 | **Prune moves that lose material** at shallow depth | ~45 in SF 11; the calculation (`exchange_gains`) exists | small |
+| 3 | **Mate in one** in the quiescence search | +37, measured in Shogi | medium |
+| 4 | **#7 again**, with exceptions for checks and taking back | about half of our work is in this search | small |
+| 5 | **History decides the reduction**, then *continuation history* (which reply works after which move) | ~30 and ~20 | medium |
+| 6 | **Singular extensions** with a margin set for Shogi | ~60–70, but hard to set right | medium |
+| 7 | **Generate moves in stages** | speed: 1% is worth about 2 Elo | medium |
+| 8 | **Checks in the quiescence search**, first step only | king attacks decide games; YaneuraOu describes it as an option | medium |
+| 9 | **Tune the numbers** in all of these by automatic matches | ours are guesses | computer time |
+
+Not worth trying soon: razoring, ProbCut, a second search after a null move.
+
+**Several CPU cores** are a separate step of the plan. The G50 has eight.
+
+## How to test
+
+- Compare at equal *time* with `dojo_match`, never only at equal depth.
+- One change at a time. If a technique drops out, test again whatever was tested
+  on top of it.
+- For small gains, add several that look slightly positive and test them
+  together, as with #4–6.
+- 60 ms on a PC is about as many positions as 0.2 to 0.3 seconds on the G50. Some
+  techniques only pay at greater depth, so confirm the final version with
+  longer thinking times too.
