@@ -130,7 +130,9 @@ around it. A surprising single result deserves a second look.
   multi-cut, +76 (+28 to +128); it is in the engine. The match was short, so the
   real gain is probably smaller. With 8 points and without multi-cut it was
   undecided, +23 (-1 to +46). In three test positions, about 40% of the tested
-  moves counted as singular, so the margin is worth tuning.
+  moves counted as singular, more than YaneuraOu advises. But both other margins
+  were no better against this one: 2 points gave -27 (-67 to +12) and 8 points,
+  with multi-cut, -2 (-27 to +23). So 4 stays.
 
 ## The list
 
