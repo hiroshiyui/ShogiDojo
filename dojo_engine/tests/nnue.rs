@@ -86,6 +86,22 @@ fn all_simd_versions_agree() {
     }
 }
 
+/// The trained network at the repository root. ShogiDojo's
+/// tests/nnue/test_shipped_network.py expects the same scores: update both
+/// after replacing the file on purpose.
+#[test]
+fn shipped_network_scores_known_positions() {
+    let network = Network::from_bytes(include_bytes!("../../nnue_kp256.bin")).unwrap();
+    for (sfen, score) in [
+        ("lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1", 82),
+        ("l+B4k1l/6gs1/p1sg+bpnpp/4p1p2/3p3r1/1pp1R4/PP1P1PP1P/1SG4P1/LN2KGSNL b N2p 61", -633),
+        ("6+bkl/+B5gs1/p4p1pp/3sP4/3n2p2/1P3P3/P3+p1PLP/R1G4P1/L3KG1NL w R2SN5Pgn 132", 548),
+    ] {
+        let position: Position = sfen.parse().unwrap();
+        assert_eq!(Evaluator::new(&network).evaluate(&position), score, "{sfen}");
+    }
+}
+
 #[test]
 fn inputs_of_a_known_position() {
     // The same example as in ShogiDojo's tests/nnue/test_data_format.py.

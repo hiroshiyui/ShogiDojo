@@ -162,8 +162,8 @@ for: the difference between +100 and +300 matters, the one between +3000 and
 +3200 does not. The target is 80% Suisho5's opinion and 20% the real result
 (`result_weight`).
 
-An RTX 3060 trains K-P at about 1.1 million positions per second and HalfKP at
-about 0.7 million, so a billion positions take 15 to 25 minutes.
+An RTX 3060 trains K-P at 1.1 to 1.5 million positions per second and HalfKP at
+about 0.7 million, so a billion positions take 11 to 25 minutes.
 
 Every `save_every` positions you get:
 
@@ -183,9 +183,30 @@ loss 0.0165). It is not 0, because it sees the position without searching, while
 the targets come from a 9-move search. Lower is better, but as v3 taught us,
 better predictions do not always mean stronger play.
 
+### The trained network
+
+`nnue_kp256.bin` at the root of this repository is the `best/nn.bin` of
+`configs/nnue/kp256.yaml`, trained on 2026-12-31 in 46 minutes:
+
+| Network | Positions | Validation loss | Score loss |
+|---|---|---|---|
+| First run | 1 billion, each seen twice | 0.02487 | 0.01921 |
+| **`nnue_kp256.bin`** | 4 billion, each seen once | **0.02422** | **0.01858** |
+| Suisho5's own (HalfKP, 64 MB) | | 0.0221 | 0.0165 |
+
+It also plays better: with the same engine and 60 ms per move, it scored **58.3%
+against the first network** in 366 games, about 58 Elo points stronger (95%
+interval: +23 to +95).
+
+Only the network is in the repository. The snapshots and `last.pt` stay in
+`$SHOGIDOJO_DATA_DIR`. If you replace the file, update the scores in
+`tests/nnue/test_shipped_network.py` and `dojo_engine/tests/nnue.rs`: these
+tests notice a damaged file, and any difference between Python and Rust.
+
 ## 5. Playing with the network
 
-**In `dojo_engine`:** set its option `EvalFile` to the `nn.bin`. Its
+**In `dojo_engine`:** set its option `EvalFile` to `nnue_kp256.bin`, or to the
+`nn.bin` of your own training. Its
 [README](../../dojo_engine/README.md) shows how to use it in a Shogi app and in
 matches.
 
@@ -225,8 +246,8 @@ graphics card (RTX 3060):
 | Network | 15 residual blocks with 192 filters | a table lookup and three small layers |
 | Weights | 10.1 million | about 0.46 million |
 | Calculations per position | about 815 million | about 38,000 |
-| Training speed | about 2,900 positions/s | 700,000 to 1.1 million positions/s |
-| Time for a full run | 71 hours (4 x 185 million positions) | 1 to 2 hours (4 billion positions, estimated) |
+| Training speed | about 2,900 positions/s | about 1.5 million positions/s |
+| Time for a full run | 71 hours (4 x 185 million positions) | 46 minutes (4 billion positions) |
 
 ### Why is it so fast?
 
@@ -240,7 +261,7 @@ graphics card (RTX 3060):
    Suisho5's score. A small C++ program decodes it.
 4. **Large batches.** The graphics card handles 16,384 positions at once.
 
-Training is "only" about 250 to 400 times faster, not 20,000 times. With so
+Training is "only" about 500 times faster, not 20,000 times. With so
 little to calculate, reading and preparing the positions takes a large part of
 the time.
 

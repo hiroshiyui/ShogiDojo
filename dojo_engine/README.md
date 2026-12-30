@@ -108,7 +108,8 @@ The openings are 1,000 balanced positions from Floodgate games
 the result is clear.
 
 To play against it in an app such as ShogiHome, register this program as a USI
-engine and set its option `EvalFile` to an `nn.bin`:
+engine and set its option `EvalFile` to our trained network, `nnue_kp256.bin` in
+the folder above this one, or to another `nn.bin`:
 
 ```bash
 cargo build --release --bin dojo_usi      # target/release/dojo_usi

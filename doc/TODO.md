@@ -55,8 +55,8 @@ Bonanza" below).
   - [x] Rules, evaluation and a basic search (2026-12-30)
   - [ ] Stronger search, one tested technique at a time: results in
     `dojo_engine/README.md`, next steps in `doc/nnue/Search_Techniques.md`
-  - [ ] Main training run on 4 billion positions (`configs/nnue/kp256.yaml`).
-    The first network saw only 1 billion, twice.
+  - [x] Main training run on 4 billion positions (2026-12-31): the network is
+    `nnue_kp256.bin`, results in `doc/nnue/NNUE_Training.md`
   - [ ] Use several CPU cores
   - [ ] Match against v3 on the phone itself, at equal thinking time
 - [ ] **Transformer trunk** *(research idea)*. Replace the convolutional
