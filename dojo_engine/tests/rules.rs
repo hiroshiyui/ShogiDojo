@@ -175,3 +175,18 @@ fn usi_position_command() {
     assert!(Position::from_usi("startpos moves 7g7e").is_err());
     assert!(Position::from_usi("somewhere").is_err());
 }
+
+#[test]
+fn a_pass_changes_only_the_side_to_move() {
+    let mut position = Position::start();
+    position.play(position.parse_move("7g7f").unwrap());
+    let before = (position.to_string(), position.key());
+    position.pass();
+    assert_eq!(position.side_to_move(), Color::Black);
+    assert_eq!(position.last_move(), Move::NONE);
+    // The key equals that of the same position reached by ordinary means.
+    let text = position.to_string();
+    assert_eq!(position.key(), sfen_position(&text).key());
+    position.undo();
+    assert_eq!((position.to_string(), position.key()), before);
+}

@@ -30,6 +30,10 @@ fn updated_scores_equal_fresh_ones() {
                     position.undo();
                     evaluator.undo();
                     played -= 1;
+                } else if !position.in_check() && random.next().is_multiple_of(8) {
+                    position.pass();
+                    evaluator.pass();
+                    played += 1;
                 } else {
                     let moves = legal_moves(&position);
                     if moves.is_empty() {

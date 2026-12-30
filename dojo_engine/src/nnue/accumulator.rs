@@ -37,16 +37,25 @@ impl<'a> Evaluator<'a> {
 
     /// Note a move. `position` must be the one *before* the move.
     pub fn play(&mut self, position: &Position, mv: Move) {
+        self.push(Change::of(position, mv));
+    }
+
+    fn push(&mut self, change: Change) {
         if self.len == self.stack.len() {
             self.stack.push(self.stack[0].clone());
         }
         let next = &mut self.stack[self.len];
         next.ready = [false; 2];
-        next.change = Change::of(position, mv);
+        next.change = change;
         self.len += 1;
     }
 
-    /// Take back the last move.
+    /// Note a pass: no piece changes.
+    pub fn pass(&mut self) {
+        self.push(Change::default());
+    }
+
+    /// Take back the last move or pass.
     ///
     /// # Panics
     /// If no move has been played.
@@ -95,7 +104,7 @@ impl<'a> Evaluator<'a> {
                     let (removed, added) = ([row(out1), row(out2)], [row(into1), row(into2)]);
                     backend.update_two(target, &old.sums[side], added, removed);
                 }
-                // The enemy king moved, which HalfKP does not see.
+                // A pass, or a move of the enemy king, which HalfKP does not see.
                 _ => *target = old.sums[side],
             }
             new.ready[side] = true;

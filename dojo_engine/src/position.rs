@@ -119,6 +119,11 @@ impl Position {
         self.state().checkers
     }
 
+    /// The move that led here; `Move::NONE` after a pass and at the start.
+    pub fn last_move(&self) -> Move {
+        self.state().played
+    }
+
     pub fn in_check(&self) -> bool {
         !self.checkers().is_empty()
     }
@@ -247,7 +252,24 @@ impl Position {
         self.states.push(State { key, checkers, check_run, played: mv, captured });
     }
 
-    /// Take back the last move.
+    /// Let the side to move pass. This is not a legal move; a search uses it to
+    /// ask how good a position is even without moving. Undone by
+    /// [`undo`](Position::undo).
+    ///
+    /// # Panics
+    /// If the side to move is in check.
+    pub fn pass(&mut self) {
+        assert!(!self.in_check(), "passing would leave the king in check");
+        let us = self.side;
+        let key = self.key() ^ zobrist::WHITE_TO_MOVE;
+        let mut check_run = self.state().check_run;
+        check_run[us as usize] = 0;
+        self.side = us.other();
+        let checkers = Bitboard::EMPTY;
+        self.states.push(State { key, checkers, check_run, played: Move::NONE, captured: None });
+    }
+
+    /// Take back the last move or pass.
     ///
     /// # Panics
     /// If no move has been played.
@@ -256,6 +278,9 @@ impl Position {
         let state = self.states.pop().expect("checked above");
         let us = self.side.other();
         self.side = us;
+        if state.played == Move::NONE {
+            return; // it was a pass
+        }
         let to = state.played.to();
         let mut piece = self.take(to);
         match state.played.from() {

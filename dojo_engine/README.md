@@ -8,7 +8,7 @@ It is meant to play well on a mid-range phone with short thinking times.
 | 1. Rules | done |
 | 2. NNUE evaluation (`nn.bin` from [`train_nnue.py`](../doc/nnue/NNUE_Training.md)) | done |
 | 3. Alpha-beta search and a USI program | done |
-| 4. Stronger search, one tested technique at a time | next |
+| 4. Stronger search, one tested technique at a time | in progress |
 | 5. Several CPU cores, tests on the phone | planned |
 
 The library knows nothing about any app or user interface.
@@ -59,8 +59,28 @@ Speed on one core, including move generation (`evaluate nn.bin --speed`,
 
 `src/search/mod.rs` explains the method: alpha-beta with iterative deepening, a
 quiescence search for captures, a table of known positions, and move ordering.
-It is the plain version on purpose. Stronger techniques come next, and each one
-stays only if it wins a match.
+To see further, it also skips what is probably useless. Each such technique
+stays only if it wins a match against the version without it.
+
+Results so far, at 60 ms per move with a K-P network (2026-12-30):
+
+| Technique | Games | Score | Elo (95% interval) |
+|---|---|---|---|
+| Null move pruning | 280 | 56.8% | +47 (+9 to +88) |
+| Late move reductions | 122 | 63.1% | +93 (+35 to +157) |
+| Reverse futility pruning | 82 | 67.1% | +124 (+51 to +208) |
+
+To test a change, keep the program from before it and let both play:
+
+```bash
+cargo run --release --bin dojo_match -- \
+    --new target/release/dojo_usi --old /path/to/older/dojo_usi \
+    --option EvalFile=/path/to/nn.bin --jobs 4
+```
+
+The openings are 1,000 balanced positions from Floodgate games
+(`tools/openings.txt`, written by `tools/make_openings.py`). The match ends when
+the result is clear.
 
 To play against it in an app such as ShogiHome, register this program as a USI
 engine and set its option `EvalFile` to an `nn.bin`:
@@ -76,8 +96,8 @@ cargo build --release --bin dojo_usi      # target/release/dojo_usi
 | `FV_SCALE` | 16 | Divides the scores: 16 for our networks, 24 for Suisho5's |
 | `NetworkDelay` | 100 | Milliseconds of each move kept back for delays |
 
-On one core of the Nokia G50 it searches about 350,000 positions per second and
-reaches depth 8 from the starting position within 5 seconds (2026-12-30).
+On one core of the Nokia G50 it searches about 350,000 positions per second
+(2026-12-30).
 
 ## Testing
 
@@ -97,8 +117,8 @@ The move generator is compared with two independent programs:
 The evaluation gave exactly YaneuraOu's score in all 3,000 positions, for a K-P
 network and for Suisho5's HalfKP network (checked by hand on 2026-12-30).
 
-The search is compared with a simple version that skips nothing: the scores must
-be equal. And whenever it claims a mate, the tests play it out.
+The search is compared with a simple version that skips nothing: without the
+selective techniques, the scores must be equal. And whenever it claims a mate, the tests play it out.
 
 To run the tests or a program on a phone connected with USB debugging:
 

@@ -21,6 +21,11 @@
 //! pieces would give nonsense. So at the end of a line, captures are followed
 //! until the position is quiet.
 //!
+//! **Selective search.** Alpha-beta never changes the result. To look much
+//! deeper, the search also skips what is *probably* useless, see `far_ahead`
+//! and `reduction`. Such a technique stays only if it wins a match
+//! (`src/bin/dojo_match.rs`).
+//!
 //! The other modules: [`table`] remembers positions, [`ordering`] sorts the
 //! moves, [`time`] divides the thinking time.
 
@@ -113,6 +118,7 @@ pub fn search(
         limits,
         stop,
         stopped: false,
+        selective: true,
     };
     // If time runs out at once, any legal move is better than none.
     let mut best = Report { line: vec![moves[0]], ..nothing };
@@ -136,7 +142,9 @@ pub fn search(
         }
         if let Some(budget) = limits.time {
             // The next depth usually takes longer than all before together.
-            if best.time >= budget.soft / 2 || moves.len() == 1 {
+            // A fixed time cannot be saved for later, so use all of it.
+            let fixed = budget.soft == budget.hard;
+            if (!fixed && best.time >= budget.soft / 2) || moves.len() == 1 {
                 break;
             }
         }
@@ -158,6 +166,9 @@ struct Searcher<'a> {
     limits: Limits,
     stop: &'a AtomicBool,
     stopped: bool,
+    /// Skip what is probably useless. Tests switch this off, to compare with a
+    /// search that skips nothing.
+    selective: bool,
 }
 
 impl Searcher<'_> {
@@ -254,6 +265,15 @@ impl Searcher<'_> {
             }
         }
 
+        if self.selective && only_testing && !in_check && !root && beta.abs() < MATE_LIMIT {
+            if let Some(score) = self.far_ahead(beta, depth, ply) {
+                return score;
+            }
+            if self.stopped {
+                return 0;
+            }
+        }
+
         let moves = legal_moves(&self.position);
         if moves.is_empty() {
             return -MATE + ply as i32; // mated
@@ -273,7 +293,19 @@ impl Searcher<'_> {
             } else {
                 // We expect the first move to be the best. Checking only
                 // whether this one is better is much cheaper than its score.
-                score = -self.node(-alpha - 1, -alpha, depth - 1, ply + 1);
+                // Late moves are rarely good, so look at them less deeply at
+                // first, and properly only if they surprise us ("late move
+                // reductions").
+                let checks = in_check || self.position.in_check();
+                let less = if self.selective && quiet && !checks && depth >= 3 && number >= 3 {
+                    reduction(depth, number)
+                } else {
+                    0
+                };
+                score = -self.node(-alpha - 1, -alpha, depth - 1 - less, ply + 1);
+                if less > 0 && score > alpha {
+                    score = -self.node(-alpha - 1, -alpha, depth - 1, ply + 1);
+                }
                 if score > alpha && score < beta {
                     score = -self.node(-beta, -alpha, depth - 1, ply + 1);
                 }
@@ -310,6 +342,32 @@ impl Searcher<'_> {
         let score = score_to_table(best, ply);
         self.table.put(key, Entry { mv: best_move, score, depth, bound });
         best
+    }
+
+    /// Is this position so good for the side to move that we can stop here? If
+    /// so, returns a score of at least `beta`. This is a guess that is wrong now
+    /// and then, but the time saved makes the search much deeper.
+    fn far_ahead(&mut self, beta: i32, depth: i32, ply: usize) -> Option<i32> {
+        let evaluation = self.evaluate();
+        // Ahead by about a pawn for every move left to search: the opponent
+        // will hardly catch up ("reverse futility pruning").
+        if depth <= 6 && evaluation - 100 * depth >= beta {
+            return Some(evaluation);
+        }
+        // Let the opponent move twice in a row. If we are still ahead after a
+        // shallower search, a real move would be even better ("null move
+        // pruning"). Two passes in a row would prove nothing.
+        if depth >= 2 && evaluation >= beta && self.position.last_move() != Move::NONE {
+            self.evaluator.pass();
+            self.position.pass();
+            let score = -self.node(-beta, -beta + 1, depth - 3 - depth / 4, ply + 1);
+            self.undo();
+            if !self.stopped && score >= beta {
+                // A mate found after passing is not a real mate.
+                return Some(if score >= MATE_LIMIT { beta } else { score });
+            }
+        }
+        None
     }
 
     /// Follow captures until the position is quiet.
@@ -367,6 +425,12 @@ impl Searcher<'_> {
         here[ply].push(mv);
         here[ply].extend_from_slice(&next[0]);
     }
+}
+
+/// How much less deeply to search the move with this number (0 is the first).
+fn reduction(depth: i32, number: usize) -> i32 {
+    let reduction = (depth as f32).ln() * (number as f32).ln() / 2.0 + 0.5;
+    (reduction as i32).min(depth - 2)
 }
 
 // "Mate in 5 from the root" depends on where the position was found. The table
@@ -441,8 +505,6 @@ mod tests {
                 continue;
             }
             let table = Table::new(1);
-            let limits = Limits { depth: Some(2), ..Limits::default() };
-            let (_, report) = search(&position, &network, &table, limits, &stop, &mut |_| {});
             let mut searcher = Searcher {
                 position: position.clone(),
                 evaluator: Evaluator::new(&network),
@@ -454,8 +516,10 @@ mod tests {
                 limits: Limits::default(),
                 stop: &stop,
                 stopped: false,
+                selective: false,
             };
-            assert_eq!(report.score, plain_negamax(&mut searcher, 2, 0), "{position}");
+            let score = searcher.node(-INFINITE, INFINITE, 2, 0);
+            assert_eq!(score, plain_negamax(&mut searcher, 2, 0), "{position}");
             compared += 1;
         }
         assert!(compared >= 20, "only {compared} positions");
