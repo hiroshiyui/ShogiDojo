@@ -9,11 +9,14 @@
 //! 5. [`movegen`]: all legal moves
 //! 6. [`rules`]: how a game ends: repetition (千日手), entering king (入玉宣言)
 //! 7. [`sfen`]: positions and moves as text
-#![forbid(unsafe_code)]
+//! 8. [`nnue`]: how good is a position? (the evaluation network)
+// Only the processor-specific code in nnue/simd.rs may use `unsafe`.
+#![deny(unsafe_code)]
 
 pub mod attacks;
 pub mod bitboard;
 pub mod movegen;
+pub mod nnue;
 pub mod position;
 pub mod rules;
 pub mod sfen;
