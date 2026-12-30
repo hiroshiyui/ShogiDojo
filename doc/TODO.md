@@ -47,11 +47,11 @@ Bonanza" below).
   and the results; repeat. Unlike learning from records, this can go
   beyond the recorded games, and it is far cheaper than starting from
   random play. Needs the batched search above first.
-- [ ] **NNUE with alpha-beta search** *(large project)*. A small network
-  that is very fast on a CPU, so it may suit phones best. Needs a new
-  engine and trainer. Possible data: the MIT-licensed
-  [Suisho5 depth-9 positions](https://huggingface.co/datasets/nodchip/shogi_suisho5_depth9)
-  (YaneuraOu PackedSfenValue format).
+- [ ] **NNUE with alpha-beta search** *(in progress)*. A small network
+  that is very fast on a CPU, so it may suit phones best. The trainer
+  exists (`train_nnue.py`, `doc/nnue/NNUE_Training.md`); the engine is
+  YaneuraOu. Still open: matches against v3 and Suisho5, and above all
+  matches at equal thinking time on the target phone.
 - [ ] **Transformer trunk** *(research idea)*. Replace the convolutional
   trunk with attention over board squares and hand pieces. Drops fit
   attention naturally, since a piece in hand can go almost anywhere.

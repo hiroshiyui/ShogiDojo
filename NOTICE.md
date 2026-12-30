@@ -39,6 +39,14 @@ These records are **not** committed to this repository. Download and
 extraction instructions are in
 [doc/bonanza/Bonanza_Reference.md §5](doc/bonanza/Bonanza_Reference.md#5-data-professional-game-records).
 
+### Suisho5 depth-9 positions (NNUE training)
+
+The NNUE pipeline (`train_nnue.py`) trains on
+[nodchip/shogi_suisho5_depth9](https://huggingface.co/datasets/nodchip/shogi_suisho5_depth9),
+published by nodchip under the MIT License. The positions were scored by the
+engine Suisho5 (水匠5) by Tayayan (たややん). The dataset is not committed to
+this repository.
+
 ## Data sources referenced but not used
 
 The documentation mentions further datasets as options for future work.

@@ -4,15 +4,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Shogi Dojo is the repository for the Computer Shogi Studies Research Group. It trains a ResNet policy + value network with the **Bonanza method**: supervised learning from game records (kifu). MCTS is included for playing matches between networks; training itself uses no search and no self-play.
+Shogi Dojo is the repository for the Computer Shogi Studies Research Group. It has two parts: the main one, Bonanza, and a smaller one that trains NNUE networks for phones. Bonanza trains a ResNet policy + value network with the **Bonanza method**: supervised learning from game records (kifu). MCTS is included for playing matches between networks; training itself uses no search and no self-play.
 
 The team is junior in computer Shogi — code and comments should be thorough and beginner-friendly.
 
 ## Repository Layout
 
-Everything lives under a `bonanza` subdirectory: `src/shogi_dojo/bonanza/`,
+Each part has its own subdirectory, `bonanza` or `nnue`: `src/shogi_dojo/bonanza/`,
 `configs/bonanza/`, `scripts/bonanza/`, `tests/bonanza/`, and `doc/bonanza/`.
-The training entry point is `train_bonanza.py` at the repository root.
+The training entry points are `train_bonanza.py` and `train_nnue.py` at the
+repository root.
 
 See `doc/TODO.md` for the roadmap (completed phases and open research
 directions) and `doc/bonanza/*.md` for conceptual background.
@@ -29,6 +30,10 @@ python train_bonanza.py --data games.csa                    # small smoke test
 python train_bonanza.py --config configs/bonanza/v2.yaml \
     --packed data/packed/wdoor_all --val-fraction 0.02      # full v2 recipe
 
+# NNUE training (datasets and output live in $SHOGIDOJO_DATA_DIR)
+export SHOGIDOJO_DATA_DIR=/path/to/datasets
+python train_nnue.py --config configs/nnue/kp256.yaml       # --resume to continue
+
 # Match between two checkpoints
 python scripts/bonanza/match.py --network-a a.pt --network-b b.pt --num-games 100
 
@@ -39,6 +44,8 @@ ruff check .
 ```
 
 ## Architecture
+
+### Bonanza
 
 All modules are in `src/shogi_dojo/bonanza/`.
 
@@ -64,6 +71,20 @@ All modules are in `src/shogi_dojo/bonanza/`.
 - `usi.py` — the USI protocol, both sides: `UsiEngine` runs another program as an opponent (timeouts, option-name check, illegal move = loss) and `UsiServer` offers our network to Shogi apps (search in a thread, `stop`, simple time control). `usi_identity.py` holds the `usi` answer without importing PyTorch, because apps wait only ~10 s for it.
 
 **Scripts** (`scripts/bonanza/`): `preprocess_kifu.py`, `upgrade_packed.py`, `match.py` (detects each checkpoint's size), `match_usi.py` (network against a USI engine, with a rating estimate), `usi_engine.py` (network as a USI engine), `shogidojo-v3.sh` (starts v3 as a USI engine from an app), `make_random_checkpoint.py` (sanity-floor opponent) and `export_onnx.py` (needs the `[export]` extra; `--half-precision` stores the weights as float16 for a file half the size).
+
+### NNUE
+
+All modules are in `src/shogi_dojo/nnue/`. They train a small evaluation network from another engine's scores and write an `nn.bin` for the YaneuraOu engine, which does the searching. Background: `doc/nnue/NNUE_Training.md`.
+
+- `paths.py` — config paths are relative to the environment variable `SHOGIDOJO_DATA_DIR`. **Never write a machine's real dataset path into code, configs or docs.**
+- `packed_sfen.py` — the 40-byte `PackedSfenValue` record, with a readable Python decoder and encoder.
+- `features.py` — BonaPiece numbering and the two feature sets, `kp` (~1 MB network) and `halfkp` (~64 MB).
+- `_decoder.cpp` + `native.py` — fast version of the two modules above, compiled on first use. Tests check that both agree, so change them together.
+- `data.py` — `PackedSfenReader` streams a range of a (pre-shuffled) file from a background thread.
+- `model.py` — `NnueModel` (256x2-32-32), integer scaling constants, `clip_weights`, `training_loss` (winning-chance MSE, mixing engine score and result).
+- `nnue_file.py` — read/write `nn.bin`; `IntegerNetwork.evaluate_raw` matches YaneuraOu's arithmetic exactly.
+- `trainer.py` — `NnueTrainer`: progress counted in positions, warmup + cosine LR, validation, `best/nn.bin`, resumable `last.pt`.
+- `scripts/nnue/evaluate_network.py` — validation loss of any `nn.bin`, e.g. Suisho5's as a reference.
 
 ## Testing Policy
 

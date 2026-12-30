@@ -2,6 +2,8 @@
 
 Research code for training neural networks to play Shogi (Japanese Chess) with the **Bonanza method**: supervised learning from game records (kifu). A residual network learns to predict the move that was played and the result of the game. There is no self-play and no search during training, just a dataset and a training loop. A Monte Carlo tree search (MCTS) is included for playing matches between trained networks.
 
+The repository also trains small **NNUE** networks for the YaneuraOu alpha-beta engine, aimed at phones: see [NNUE_Training.md](doc/nnue/NNUE_Training.md).
+
 New members should start with the [Bonanza reference](doc/bonanza/Bonanza_Reference.md).
 
 ## Documentation
@@ -11,20 +13,23 @@ New members should start with the [Bonanza reference](doc/bonanza/Bonanza_Refere
 | [Bonanza_Reference.md](doc/bonanza/Bonanza_Reference.md) | The method, data pipeline, training recipes and results |
 | [Network_and_Search.md](doc/bonanza/Network_and_Search.md) | Network architecture, input and move encoding, tree search, matches |
 | [Deployment.md](doc/bonanza/Deployment.md) | How to use an exported network outside Python |
+| [NNUE_Training.md](doc/nnue/NNUE_Training.md) | NNUE networks: data, training, use in YaneuraOu |
 | [TODO.md](doc/TODO.md) | Roadmap |
 
-Earlier revisions also contained NNUE and AlphaZero self-play pipelines. They were removed before release 0.0.1 and remain in the git history (last present in commit `ddfc657`).
+Earlier revisions also contained a different NNUE pipeline and an AlphaZero self-play pipeline. They were removed before release 0.0.1 and remain in the git history (last present in commit `ddfc657`).
 
 ## Project Structure
 
 ```
 ShogiDojo/
 ├── train_bonanza.py           # Entry point: supervised training
+├── train_nnue.py              # Entry point: NNUE training
 ├── configs/bonanza/           # YAML configs (tiny, default = v1, v2, v3)
 ├── src/shogi_dojo/bonanza/    # Implementation
 ├── scripts/bonanza/           # Preprocessing, export, matches
 ├── tests/bonanza/             # Test suite
 ├── doc/bonanza/               # Reference documents
+├── (the same folders with nnue/ instead of bonanza/)
 ├── bonanza.onnx, bonanza_v2.onnx, bonanza_v3.onnx   # Exported trained networks
 └── pyproject.toml
 ```
@@ -37,6 +42,7 @@ See [CLAUDE.md](CLAUDE.md) for the full module-by-module breakdown.
 - PyTorch ≥ 2.0
 - NumPy, PyYAML
 - python-shogi (legal-move generation and CSA parsing)
+- For NNUE training only: a C++ compiler (`g++` or `clang++`)
 
 ## Setup
 
@@ -197,4 +203,4 @@ Routine changes go directly to `main`. For larger work or when review is desired
 
 ## License
 
-Shogi Dojo is free software, licensed under the [GNU General Public License v3.0 or later](LICENSE). This choice follows from `python-shogi`, a GPL-3.0 runtime dependency. Third-party training data (the Floodgate kifu archives behind the Bonanza networks) is attributed in [NOTICE.md](NOTICE.md).
+Shogi Dojo is free software, licensed under the [GNU General Public License v3.0 or later](LICENSE). This choice follows from `python-shogi`, a GPL-3.0 runtime dependency. Third-party training data is attributed in [NOTICE.md](NOTICE.md).
