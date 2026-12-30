@@ -245,12 +245,10 @@ impl Searcher<'_> {
     /// The result is exact if it lies between `alpha` and `beta`. Otherwise it
     /// only says that the score is at most, or at least, this. When
     /// `self.stopped` is set, the result means nothing.
-    fn node(&mut self, mut alpha: i32, mut beta: i32, mut depth: i32, ply: usize) -> i32 {
-        // Look further when in check: the replies are few and forced.
-        let in_check = self.position.in_check();
-        if in_check {
-            depth += 1;
-        }
+    fn node(&mut self, mut alpha: i32, mut beta: i32, depth: i32, ply: usize) -> i32 {
+        // Many engines search deeper after a check. In Shogi, pieces in hand
+        // allow long series of checks, and matches showed that it costs more
+        // than it brings.
         if depth <= 0 {
             return self.quiescence(alpha, beta, ply);
         }
@@ -260,6 +258,7 @@ impl Searcher<'_> {
             return 0;
         }
         let root = ply == 0;
+        let in_check = self.position.in_check();
         if !root {
             if let Some(score) = self.result_by_rule(ply) {
                 return score;
@@ -536,10 +535,7 @@ mod tests {
     use ordering::is_pointless;
 
     /// The search without any skipping: simple, slow, and surely right.
-    fn plain_negamax(searcher: &mut Searcher, mut depth: i32, ply: usize) -> i32 {
-        if searcher.position.in_check() {
-            depth += 1;
-        }
+    fn plain_negamax(searcher: &mut Searcher, depth: i32, ply: usize) -> i32 {
         if depth <= 0 {
             return searcher.quiescence(-INFINITE, INFINITE, ply);
         }

@@ -35,7 +35,7 @@ removing it and playing thousands of games. The values are from the comments in
 | Null move pruning | ~40 | ~22 | has it |
 | Adjusting LMR by history | ~30 | ~30 | **missing** |
 | ProbCut | ~10 | ~4 | missing |
-| Check extensions | ~2 | ~1 | has it, for *every* check |
+| Check extensions | ~2 | ~1 | had it for *every* check; removed |
 | Less depth without a table move (#8) | ~1 | ~3 | tried, left out |
 | Razoring | ~1 | – | missing |
 
@@ -107,6 +107,17 @@ The matches at 60 ms per move agree quite well with Stockfish's order of size:
 
 The last three rows teach something: a technique's value depends on the others
 around it. A surprising single result deserves a second look.
+
+## Progress on the list
+
+2026-12-30:
+
+- **1, fewer check extensions**: extending no check at all won, +33 (+7 to +59),
+  and is in the engine.
+- **2, prune moves that lose material**: lost, -113 (-192 to -44). Our limits
+  (60 points per remaining move for quiet moves, 100 for captures) were guesses.
+  YaneuraOu's warning fits: in Shogi, a sacrifice often leads to mate.
+- **4, #7 with exceptions**: lost again, -45 (-95 to +3).
 
 ## The list
 

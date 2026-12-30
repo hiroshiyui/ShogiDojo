@@ -71,13 +71,16 @@ Results so far, at 60 ms per move with a K-P network (2026-12-30):
 | Reverse futility pruning | 82 | 67.1% | +124 (+51 to +208) |
 | Skipping captures that lose material | 608 | 54.8% | +33 (+7 to +60) |
 | Futility and late move pruning, aspiration windows, and the table in the quiescence search, together | 136 | 63.2% | +94 (+37 to +157) |
+| No extra depth for checks | 726 | 54.7% | +33 (+7 to +59) |
 
 Tried and left out:
 
 | Technique | Games | Score | Elo (95% interval) |
 |---|---|---|---|
 | Ignoring captures that cannot help enough (without exceptions) | 90 | 39.4% | -74 (-151 to -4) |
+| The same, with exceptions for checks and taking back | 170 | 43.5% | -45 (-95 to +3) |
 | Less depth without a move from the table | 1000 | 51.5% | +10 (-11 to +32) |
+| Skipping all moves that lose material at shallow depth | 86 | 34.3% | -113 (-192 to -44) |
 
 What to try next, and why:
 [Search_Techniques.md](../doc/nnue/Search_Techniques.md).
