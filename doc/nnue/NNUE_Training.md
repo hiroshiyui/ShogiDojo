@@ -24,6 +24,7 @@ look many moves ahead. Most of the strongest Shogi engines work this way.
 
 The goal is a network that plays well on a mid-range phone. Whether an NNUE
 does that better than v3 **must be decided by matches at equal thinking time**.
+Section 6 compares the two in numbers.
 
 ## 2. The data
 
@@ -158,3 +159,53 @@ python scripts/bonanza/match_usi.py --device cuda --num-games 40 \
 ```
 
 YaneuraOu is GPL-3.0, like this project.
+
+## 6. NNUE vs Bonanza
+
+Training an NNUE is much faster than training a Bonanza network, on the same
+graphics card (RTX 3060):
+
+| | Bonanza v3 | NNUE (K-P) |
+|---|---|---|
+| Network | 15 residual blocks with 192 filters | a table lookup and three small layers |
+| Weights | 10.1 million | about 0.46 million |
+| Calculations per position | about 815 million | about 38,000 |
+| Training speed | about 2,900 positions/s | 700,000 to 1.1 million positions/s |
+| Time for a full run | 71 hours (4 x 185 million positions) | 1 to 2 hours (4 billion positions, estimated) |
+
+### Why is it so fast?
+
+1. **The network is tiny.** It needs about 20,000 times fewer calculations for a
+   position.
+2. **It skips almost all of its inputs.** K-P has 1,710 inputs, but only 40 of
+   them are "on" at a time: 38 pieces and two kings. The others are 0 and cost
+   nothing. A Bonanza network moves its filters over all 81 squares, in more than
+   30 layers.
+3. **The data is ready to use.** A position takes 40 bytes and already contains
+   Suisho5's score. A small C++ program decodes it.
+4. **Large batches.** The graphics card handles 16,384 positions at once.
+
+Training is "only" about 250 to 400 times faster, not 20,000 times. With so
+little to calculate, reading and preparing the positions takes a large part of
+the time.
+
+Somebody else also did the slow part for us: Suisho5 had to search all 8 billion
+positions to score them.
+
+### Is NNUE simply better?
+
+No, it makes a different trade. With 10 seconds per move on our test phone, a
+Nokia G50 with a Snapdragon 480:
+
+| | Judges a position | Positions in 10 seconds |
+|---|---|---|
+| Bonanza v3 | slowly, but with a good understanding | about 150 |
+| NNUE in `dojo_engine`, one CPU core | very quickly, but more simply | about 4 million |
+
+The NNUE makes up for its simpler judgement by looking much further ahead. On a
+phone, that seems to win: `dojo_engine` beat v3 **21-3** when each searched as
+many positions as it can in 10 seconds on the phone (2026-12-30, 24 games).
+
+That match ran on a PC, and it was short. A match on the phone itself still has
+to confirm it. It also compares two complete programs, so the search has a share
+in the result, not only the network.
