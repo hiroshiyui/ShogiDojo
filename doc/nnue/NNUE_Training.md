@@ -98,6 +98,48 @@ and its `evaluate_raw` repeats the engine's arithmetic exactly. We compared it
 with YaneuraOu v9.40 on 2,000 positions for each shape: every score was identical
 (apart from huge ones, which YaneuraOu cuts off).
 
+### Different types of NNUE
+
+The types differ in two things: **what an input means**, and **how large the
+layers are**. A name such as `HalfKP 256x2-32-32` gives both: the inputs, 256
+values for each of the two views, then two layers of 32.
+
+What an input can mean:
+
+| Inputs | One input stands for | Number of inputs |
+|---|---|---|
+| **K-P** | a piece on its square, or a king on its square | 1,710 |
+| **HalfKP** | a piece on its square, *and* where my king is | 125,388 |
+| **HalfKP_vm** | the same, but the board is mirrored so that my king is always on the same half | 69,660 |
+| **HalfKPE9** | HalfKP, and how often each side attacks that square (0, 1, or 2 and more) | 1,128,492 |
+| **HalfKA_hm** | HalfKP_vm, but the kings count as pieces too | 73,305 |
+
+"Half" means that each view looks at one king only, its own. Knowing where the
+king is helps a lot, because the value of a piece depends on it: a gold next to
+the king protects it, the same gold far away does not. The price is a file many
+times larger. Mirroring wins back almost half of it.
+
+The types that YaneuraOu 9.40 offers, by size:
+
+| Type | Size | `YANEURAOU_EDITION` | We can train it |
+|---|---|---|---|
+| **K-P 256x2-32-32** | 0.9 MB | `YANEURAOU_ENGINE_NNUE_KP256` | **yes, our choice for phones** |
+| HalfKP_vm 256x2-32-32 | 36 MB | `YANEURAOU_ENGINE_NNUE_HALFKP_VM_256X2_32_32` | no |
+| **HalfKP 256x2-32-32** | 64 MB | `YANEURAOU_ENGINE_NNUE` | **yes**; the standard type, used by Suisho5 |
+| HalfKP 512x2-16-32 | 128 MB | `YANEURAOU_ENGINE_NNUE_HALFKP_512X2_16_32` | no |
+| HalfKP 1024x2-8-32 and 1024x2-8-64 | 257 MB | `YANEURAOU_ENGINE_NNUE_HALFKP_1024X2_8_32` (`_64`) | no |
+| SFNN 1536 (HalfKA_hm) | about 225 MB | `YANEURAOU_ENGINE_SFNN1536` | no |
+| HalfKPE9 256x2-32-32 | 578 MB | `YANEURAOU_ENGINE_NNUE_HALFKPE9` | no |
+
+Except for K-P and HalfKP 256, the sizes are calculated: inputs x width x 2
+bytes. Real files can be smaller if they are compressed.
+
+SFNN follows newer Stockfish networks. It holds nine sets of the small layers
+and chooses one of them by where the two kings are.
+
+A larger network judges better but takes longer for each position. On a phone,
+the download size counts too. `dojo_engine` reads K-P and HalfKP 256.
+
 ## 4. Training
 
 ```bash
@@ -191,6 +233,30 @@ the time.
 
 Somebody else also did the slow part for us: Suisho5 had to search all 8 billion
 positions to score them.
+
+### Size of the network and the engine
+
+NNUE is more lightweight in both:
+
+| | Bonanza v3 | NNUE (K-P) |
+|---|---|---|
+| Network file | 20.2 MB (half precision) | 0.9 MB, about 22 times smaller |
+| Software needed | a library that runs neural networks, and the tree search | `dojo_engine`, without any other library |
+| Program on an ARM phone | depends on that library | 0.8 MB |
+
+Engine and network together need less than 2 MB. But keep in mind:
+
+- **Memory while playing.** `dojo_engine` remembers the positions it has
+  searched. This table takes 64 MB by default (`USI_Hash`), far more than the
+  network. It can be smaller, at the cost of some strength.
+- **Not every NNUE is small.** See the types in section 3.
+- **Lightweight does not mean less battery.** The engine keeps its CPU core busy
+  for the whole thinking time. It just plays better in the same time.
+
+The work is also in a different place. In Bonanza, almost all the time goes into
+the large network, and the tree search is simple. In an NNUE engine, the network
+is tiny and the search is the clever part. That is why we test so many search
+techniques ([Search_Techniques.md](Search_Techniques.md)).
 
 ### Is NNUE simply better?
 
