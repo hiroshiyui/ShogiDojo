@@ -12,7 +12,8 @@ venv/
 .venv/
 
 # Data
-data/
+data/*
+!data/fetch_*.sh
 
 # Training outputs
 checkpoints/

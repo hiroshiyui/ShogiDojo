@@ -44,13 +44,19 @@ is hanging), which is what the evaluation function sees at the end of a search.
 ### Download and unpack
 
 You need about 185 GB for the download and 320 GB for the unpacked file. A USB
-hard disk is fast enough. Tell the programs where your datasets are:
+hard disk is fast enough. The download script asks for a folder on a disk with
+enough space, checks every file, and continues if you interrupt and restart it:
+
+```bash
+data/fetch_shogi_suisho5_depth9.sh
+```
+
+Then tell the programs where your datasets are (the folder you gave to the
+script), and unpack the archive:
 
 ```bash
 export SHOGIDOJO_DATA_DIR=/path/to/datasets   # e.g. in ~/.profile
 cd "$SHOGIDOJO_DATA_DIR"
-hf download nodchip/shogi_suisho5_depth9 --repo-type dataset \
-    --local-dir shogi_suisho5_depth9
 # Both files are called shuffled.bin, so the big one goes into a subfolder:
 7z x shogi_suisho5_depth9/shuffled.7z.001 -oshogi_suisho5_depth9/train
 ```

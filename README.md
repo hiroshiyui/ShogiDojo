@@ -184,7 +184,7 @@ Resume from either kind via `--resume PATH`. A step checkpoint continues in the 
 
 ### Data: Where to Get Kifu
 
-The recommended dataset is the [shogi-server kifu archive (2026-04-10 release)](https://github.com/shogi-server/shogi-server/releases/tag/2026-04-10) — one archive per year, `wdoor2011.7z` … `wdoor2026.7z`, 1,590,854 CSA games from the Floodgate server (3.6 GB compressed, ~25 GB unpacked). v1 used only 2025–2026 (166,740 games); v2 uses all of them. See [Bonanza_Reference.md §5](doc/bonanza/Bonanza_Reference.md#5-data-professional-game-records) for extraction instructions, additional sources (Shogi24, 81Dojo dumps), CSA format details, and quality filtering guidance (rating thresholds, decisive-result filter).
+The recommended dataset is the [shogi-server kifu archive (2026-04-10 release)](https://github.com/shogi-server/shogi-server/releases/tag/2026-04-10) — one archive per year, `wdoor2011.7z` … `wdoor2026.7z`, 1,590,854 CSA games from the Floodgate server (3.6 GB compressed, ~25 GB unpacked). v1 used only 2025–2026 (166,740 games); v2 uses all of them. Download them with `data/fetch_wdoor.sh`. See [Bonanza_Reference.md §5](doc/bonanza/Bonanza_Reference.md#5-data-professional-game-records) for extraction instructions, additional sources (Shogi24, 81Dojo dumps), CSA format details, and quality filtering guidance (rating thresholds, decisive-result filter).
 
 For the Bonanza method's history (Bonanza 2006 at WCSC26), the formulation derivation, and GPU utilization tuning, see [Bonanza_Reference.md](doc/bonanza/Bonanza_Reference.md).
 

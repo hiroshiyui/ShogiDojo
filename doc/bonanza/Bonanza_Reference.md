@@ -700,9 +700,9 @@ Common sources include:
   Download, extract and preprocess the full archive:
 
   ```bash
-  # Download (GitHub CLI; ~3.6 GB). Install 7z with p7zip-full.
-  gh release download 2026-04-10 -R shogi-server/shogi-server \
-      -p 'wdoor*.7z' -D data
+  # Download (~3.6 GB) and check every file. The script asks for the
+  # folder; press Enter for data/. Install 7z with p7zip-full.
+  data/fetch_wdoor.sh
 
   # Extract. Each archive already contains its year directory, so
   # extract every archive into data/wdoor (giving data/wdoor/2011/,
