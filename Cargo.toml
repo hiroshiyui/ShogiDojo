@@ -1,0 +1,16 @@
+[package]
+name = "dojo_engine"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "A Shogi engine library: rules, NNUE evaluation and alpha-beta search"
+license = "GPL-3.0-or-later"
+publish = false
+
+[profile.release]
+lto = true
+codegen-units = 1
+
+# Tests play through millions of moves, so compile them with optimization.
+[profile.test]
+opt-level = 2
