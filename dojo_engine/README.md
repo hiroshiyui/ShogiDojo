@@ -73,6 +73,7 @@ Results so far, at 60 ms per move with a K-P network (2026-12-30):
 | Futility and late move pruning, aspiration windows, and the table in the quiescence search, together | 136 | 63.2% | +94 (+37 to +157) |
 | No extra depth for checks | 726 | 54.7% | +33 (+7 to +59) |
 | History decides the reduction | 622 | 55.9% | +41 (+14 to +69) |
+| Singular extensions with multi-cut | 148 | 60.8% | +76 (+28 to +128) |
 
 Tried and left out:
 
@@ -84,6 +85,7 @@ Tried and left out:
 | Skipping all moves that lose material at shallow depth | 86 | 34.3% | -113 (-192 to -44) |
 | Mate in one before the quiescence search | 144 | 41.3% | -61 (-116 to -9) |
 | Continuation history (the better of two settings) | 800 | 52.0% | +14 (-9 to +37) |
+| Singular extensions with twice the margin, without multi-cut | 800 | 53.2% | +23 (-1 to +46) |
 
 What to try next, and why:
 [Search_Techniques.md](../doc/nnue/Search_Techniques.md).

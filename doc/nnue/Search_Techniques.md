@@ -30,10 +30,10 @@ removing it and playing thousands of games. The values are from the comments in
 | Pruning at shallow depth, all kinds together | ~200 | ~98 | part of it (#4) |
 | – of this: captures and moves that lose material (SEE) | ~45 | ~12 | **missing** |
 | – of this: moves with a bad history | ~20 | ~2 | **missing** |
-| Singular extensions | ~70 | ~58 | **missing** |
+| Singular extensions | ~70 | ~58 | has it |
 | Reverse futility pruning ("child node") | ~50 | ~25 | has it |
 | Null move pruning | ~40 | ~22 | has it |
-| Adjusting LMR by history | ~30 | ~30 | **missing** |
+| Adjusting LMR by history | ~30 | ~30 | has it |
 | ProbCut | ~10 | ~4 | missing |
 | Check extensions | ~2 | ~1 | had it for *every* check; removed |
 | Less depth without a table move (#8) | ~1 | ~3 | tried, left out |
@@ -126,6 +126,11 @@ around it. A surprising single result deserves a second look.
   the engine. Adding continuation history to it gave -7 (-36 to +22) and +14
   (-9 to +37) in two settings, against the version without either: no proven
   gain, so it is not.
+- **6, singular extensions**: won with a margin of 4 points per depth and
+  multi-cut, +76 (+28 to +128); it is in the engine. The match was short, so the
+  real gain is probably smaller. With 8 points and without multi-cut it was
+  undecided, +23 (-1 to +46). In three test positions, about 40% of the tested
+  moves counted as singular, so the margin is worth tuning.
 
 ## The list
 

@@ -107,19 +107,7 @@ pub fn search(
         return (Decision::Resign, Report { score: -MATE, ..nothing });
     }
     table.start_search();
-    let mut searcher = Searcher {
-        position: position.clone(),
-        evaluator: Evaluator::new(network),
-        table,
-        history: History::new(MAX_PLY + 1),
-        lines: vec![Vec::new(); MAX_PLY + 2],
-        nodes: 0,
-        start: Instant::now(),
-        limits,
-        stop,
-        stopped: false,
-        selective: true,
-    };
+    let mut searcher = Searcher::new(position, network, table, limits, stop);
     // If time runs out at once, any legal move is better than none.
     let mut best = Report { line: vec![moves[0]], ..nothing };
     let last_depth = limits.depth.unwrap_or(MAX_PLY as i32 - 1).clamp(1, MAX_PLY as i32 - 1);
@@ -161,6 +149,10 @@ struct Searcher<'a> {
     history: History,
     /// The best line found from each distance to the root.
     lines: Vec<Vec<Move>>,
+    /// The move to leave out at each distance from the root, or `Move::NONE`.
+    excluded: Vec<Move>,
+    /// The depth of the current search from the root.
+    root_depth: i32,
     nodes: u64,
     start: Instant,
     limits: Limits,
@@ -171,12 +163,37 @@ struct Searcher<'a> {
     selective: bool,
 }
 
-impl Searcher<'_> {
+impl<'a> Searcher<'a> {
+    fn new(
+        position: &Position,
+        network: &'a Network,
+        table: &'a Table,
+        limits: Limits,
+        stop: &'a AtomicBool,
+    ) -> Searcher<'a> {
+        Searcher {
+            position: position.clone(),
+            evaluator: Evaluator::new(network),
+            table,
+            history: History::new(MAX_PLY + 1),
+            lines: vec![Vec::new(); MAX_PLY + 2],
+            excluded: vec![Move::NONE; MAX_PLY + 2],
+            root_depth: 0,
+            nodes: 0,
+            start: Instant::now(),
+            limits,
+            stop,
+            stopped: false,
+            selective: true,
+        }
+    }
+
     /// Search from the root. The score is usually close to that of the previous
     /// depth, and a small window around it lets the search skip more. If the
     /// score falls outside, search again with a wider window ("aspiration
     /// windows").
     fn root(&mut self, previous: i32, depth: i32) -> i32 {
+        self.root_depth = depth;
         if depth < 5 {
             return self.node(-INFINITE, INFINITE, depth, 0);
         }
@@ -276,9 +293,14 @@ impl Searcher<'_> {
 
         // With a window of 1 we only ask "better than alpha, or not?".
         let only_testing = beta - alpha == 1;
+        // Usually `Move::NONE`; see `score_of_others`. What we find without one
+        // of the moves says little about the position itself, so then neither
+        // the table nor the guesses below may be used.
+        let excluded = std::mem::replace(&mut self.excluded[ply], Move::NONE);
+        let complete = excluded == Move::NONE;
         let key = self.position.key();
         let known = self.table.get(key);
-        if let Some(entry) = known.filter(|entry| only_testing && entry.depth >= depth)
+        if let Some(entry) = known.filter(|entry| complete && only_testing && entry.depth >= depth)
             && let Some(score) = decisive_score(entry, alpha, beta, ply)
         {
             return score;
@@ -287,7 +309,7 @@ impl Searcher<'_> {
         // Here, a wrong guess does little harm, so guessing is allowed.
         let guess = self.selective && only_testing && !in_check && !root;
         let evaluation = if guess { self.evaluate() } else { -INFINITE };
-        if guess && beta.abs() < MATE_LIMIT {
+        if guess && complete && beta.abs() < MATE_LIMIT {
             if let Some(score) = self.far_ahead(evaluation, beta, depth, ply) {
                 return score;
             }
@@ -301,12 +323,40 @@ impl Searcher<'_> {
             return -MATE + ply as i32; // mated
         }
         let first = known.map_or(Move::NONE, |entry| entry.mv);
+
+        // Is the best known move much better than all the others? Then the game
+        // depends on it, so search it one deeper ("singular extension"). The
+        // limit on `ply` keeps long forced lines from growing without end.
+        let mut deeper = 0;
+        if self.selective
+            && complete
+            && !root
+            && depth >= 6
+            && (ply as i32) < 2 * self.root_depth
+            && let Some(goal) = known.and_then(|entry| singular_goal(entry, depth, ply))
+        {
+            let others = self.score_of_others(first, goal, depth, ply);
+            if self.stopped {
+                return 0;
+            }
+            if others < goal {
+                deeper = 1;
+            } else if only_testing && goal >= beta {
+                // The opposite: several moves are good enough. At least one of
+                // them will surely hold, so stop here ("multi-cut").
+                return goal;
+            }
+        }
+
         let picker = Picker::new(&self.position, &moves, first, &self.history, ply, false);
         let old_alpha = alpha;
         let mut best = -INFINITE;
         let mut best_move = Move::NONE;
         let mut quiet_tried = Vec::new();
         for (number, mv) in picker.enumerate() {
+            if mv == excluded {
+                continue;
+            }
             let quiet = !is_noisy(&self.position, mv);
             // Near the end of the line, skip quiet moves if we are so far behind
             // that they will not help ("futility pruning"), or if many moves
@@ -322,8 +372,9 @@ impl Searcher<'_> {
             let past = if quiet { self.history.score(&self.position, mv) } else { 0 };
             self.play(mv);
             let mut score;
-            if number == 0 {
-                score = -self.node(-beta, -alpha, depth - 1, ply + 1);
+            if best_move == Move::NONE {
+                let more = if mv == first { deeper } else { 0 };
+                score = -self.node(-beta, -alpha, depth - 1 + more, ply + 1);
             } else {
                 // We expect the first move to be the best. Checking only
                 // whether this one is better is much cheaper than its score.
@@ -367,8 +418,22 @@ impl Searcher<'_> {
                 quiet_tried.push(mv);
             }
         }
+        if !complete {
+            // Without any other move, nothing reaches the goal.
+            return if best_move == Move::NONE { old_alpha } else { best };
+        }
         self.store(best_move, best, depth, old_alpha, beta, ply);
         best
+    }
+
+    /// Do the moves other than `best` reach `goal`? If so, returns at least
+    /// `goal`, otherwise less. A search of half the depth is enough to tell.
+    fn score_of_others(&mut self, best: Move, goal: i32, depth: i32, ply: usize) -> i32 {
+        self.excluded[ply] = best;
+        let score = self.node(goal - 1, goal, (depth - 1) / 2, ply);
+        self.excluded[ply] = Move::NONE;
+        self.lines[ply].clear();
+        score
     }
 
     /// Remember the result of searching this position with this window.
@@ -496,6 +561,15 @@ fn decisive_score(entry: Entry, alpha: i32, beta: i32, ply: usize) -> Option<i32
     decides.then_some(score)
 }
 
+/// The score that no other move may reach if the move in this entry is to count
+/// as much better than the rest. `None` if we know too little about the move.
+fn singular_goal(entry: Entry, depth: i32, ply: usize) -> Option<i32> {
+    let score = score_from_table(entry.score, ply);
+    // An upper bound means that no move was good, so there is no best one.
+    let reliable = entry.depth >= depth - 3 && entry.bound != Bound::Upper;
+    (entry.mv != Move::NONE && reliable && score.abs() < MATE_LIMIT).then_some(score - 4 * depth)
+}
+
 /// How much less deeply to search the move with this number (0 is the first).
 ///
 /// `past` is the move's history score: moves that were good in other positions
@@ -561,6 +635,51 @@ mod tests {
         }
     }
 
+    #[test]
+    fn leaves_out_the_excluded_move() {
+        let network = Network::from_bytes(&common::random_file(FeatureSet::Kp)).unwrap();
+        let (stop, table) = (AtomicBool::new(false), Table::new(1));
+        let mut searcher =
+            Searcher::new(&Position::start(), &network, &table, Limits::default(), &stop);
+        let score = searcher.node(-INFINITE, INFINITE, 3, 1);
+        let key = searcher.position.key();
+        let before = table.get(key).unwrap();
+        // Other moves reach a very low goal, but not one above the best score.
+        assert!(searcher.score_of_others(before.mv, -MATE_LIMIT, 7, 1) >= -MATE_LIMIT);
+        assert!(searcher.score_of_others(before.mv, score + 1, 7, 1) <= score);
+        searcher.excluded[1] = before.mv;
+        searcher.node(-INFINITE, INFINITE, 3, 1);
+        assert_ne!(searcher.lines[1][0], before.mv);
+        // The table still describes the whole position, and the next search
+        // tries all moves again.
+        let after = table.get(key).unwrap();
+        assert_eq!((after.mv, after.score, after.depth), (before.mv, before.score, before.depth));
+        assert_eq!(searcher.excluded[1], Move::NONE);
+    }
+
+    #[test]
+    fn an_only_move_has_no_rivals() {
+        let network = Network::from_bytes(&common::random_file(FeatureSet::Kp)).unwrap();
+        let (stop, table) = (AtomicBool::new(false), Table::new(1));
+        // The king in the corner must take the gold that gives check.
+        let position: Position = "k8/1G7/9/9/9/9/9/9/8K w - 1".parse().unwrap();
+        let moves = legal_moves(&position);
+        assert_eq!(moves.len(), 1);
+        let mut searcher = Searcher::new(&position, &network, &table, Limits::default(), &stop);
+        assert!(searcher.score_of_others(moves[0], 0, 7, 1) < 0);
+    }
+
+    #[test]
+    fn singular_goals() {
+        let mv = Position::start().parse_move("7g7f").unwrap();
+        let entry = Entry { mv, score: 100, depth: 7, bound: Bound::Lower };
+        assert_eq!(singular_goal(entry, 10, 1), Some(60));
+        assert_eq!(singular_goal(entry, 11, 1), None); // not searched deeply enough
+        assert_eq!(singular_goal(Entry { bound: Bound::Upper, ..entry }, 10, 1), None);
+        assert_eq!(singular_goal(Entry { mv: Move::NONE, ..entry }, 10, 1), None);
+        assert_eq!(singular_goal(Entry { score: MATE - 5, ..entry }, 10, 1), None);
+    }
+
     /// The search without any skipping: simple, slow, and surely right.
     fn plain_negamax(searcher: &mut Searcher, depth: i32, ply: usize) -> i32 {
         if depth <= 0 {
@@ -595,19 +714,8 @@ mod tests {
                 continue;
             }
             let table = Table::new(1);
-            let mut searcher = Searcher {
-                position: position.clone(),
-                evaluator: Evaluator::new(&network),
-                table: &table,
-                history: History::new(MAX_PLY + 1),
-                lines: vec![Vec::new(); MAX_PLY + 2],
-                nodes: 0,
-                start: Instant::now(),
-                limits: Limits::default(),
-                stop: &stop,
-                stopped: false,
-                selective: false,
-            };
+            let mut searcher = Searcher::new(&position, &network, &table, Limits::default(), &stop);
+            searcher.selective = false;
             let score = searcher.node(-INFINITE, INFINITE, 2, 0);
             assert_eq!(score, plain_negamax(&mut searcher, 2, 0), "{position}");
             compared += 1;
