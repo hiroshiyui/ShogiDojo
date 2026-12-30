@@ -1,0 +1,39 @@
+# The large reference network: HalfKP 256x2-32-32, about 64 MB, the same shape
+# as Suisho5. kp256.yaml is the small one.
+#
+# Paths are relative to the folder in the environment variable
+# SHOGIDOJO_DATA_DIR. Dataset (MIT licence, by nodchip):
+# https://huggingface.co/datasets/nodchip/shogi_suisho5_depth9
+
+# --- Data -----------------------------------------------------------------
+# The unpacked training archive. Both of the dataset's files are called
+# shuffled.bin, so unpack the big one into the subfolder "train".
+train_data: shogi_suisho5_depth9/train/shuffled.bin
+# Use only the first N positions (leave out for the whole file).
+# train_count: 1000000000
+val_data: shogi_suisho5_depth9/shuffled.bin
+val_count: 1000000
+# Checkpoints and networks go here.
+output_dir: nnue_runs/halfkp256
+
+# --- Network --------------------------------------------------------------
+feature_set: halfkp             # kp (about 1 MB) or halfkp (about 64 MB)
+width: 256                  # YaneuraOu's standard builds need 256
+
+# --- Training -------------------------------------------------------------
+total_positions: 4000000000 # how long to train
+batch_size: 16384           # positions per step
+learning_rate: 0.001        # highest value, reached after the warmup
+final_learning_rate: 0.00001
+warmup_positions: 10000000
+
+# The target is a winning chance: 80% from Suisho5's score, 20% from who won.
+result_weight: 0.2
+# A score of +600 counts as a 73% winning chance. In the data, positions
+# scored around +600 are won about 71% of the time.
+score_scale: 600
+
+# --- Bookkeeping ----------------------------------------------------------
+save_every: 100000000       # validate and save every N positions
+log_every: 10000000
+threads: 4                  # CPU threads that decode positions

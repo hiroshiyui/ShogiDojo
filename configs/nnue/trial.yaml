@@ -1,0 +1,17 @@
+# Short trial: checks the whole pipeline and measures the speed.
+# Uses only the dataset's small validation file. kp256.yaml explains the settings.
+#
+# Do NOT judge a network by this run's validation loss. Training and validation
+# positions come from the same games here, so the network has partly seen the
+# answers: a trial network scored 0.019 here, but 0.041 on other games.
+train_data: shogi_suisho5_depth9/shuffled.bin
+train_start: 1000000        # the first million is for validation
+val_data: shogi_suisho5_depth9/shuffled.bin
+val_count: 1000000
+output_dir: nnue_runs/trial
+
+feature_set: kp
+total_positions: 60000000   # about 10 passes over 6.2 million positions
+warmup_positions: 2000000
+save_every: 20000000
+log_every: 5000000
