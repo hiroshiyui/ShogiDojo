@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Shogi Dojo is the repository for the Computer Shogi Studies Research Group. It has two parts: the main one, Bonanza, and a smaller one that trains NNUE networks for phones. Bonanza trains a ResNet policy + value network with the **Bonanza method**: supervised learning from game records (kifu). MCTS is included for playing matches between networks; training itself uses no search and no self-play.
+Shogi Dojo is the repository for the Computer Shogi Studies Research Group. It has three parts: the main one, Bonanza; a smaller one that trains NNUE networks for phones; and `dojo_engine`, a Rust engine that plays with those networks. Bonanza trains a ResNet policy + value network with the **Bonanza method**: supervised learning from game records (kifu). MCTS is included for playing matches between networks; training itself uses no search and no self-play.
 
 The team is junior in computer Shogi — code and comments should be thorough and beginner-friendly.
 
@@ -13,7 +13,7 @@ The team is junior in computer Shogi — code and comments should be thorough an
 Each part has its own subdirectory, `bonanza` or `nnue`: `src/shogi_dojo/bonanza/`,
 `configs/bonanza/`, `scripts/bonanza/`, `tests/bonanza/`, and `doc/bonanza/`.
 The training entry points are `train_bonanza.py` and `train_nnue.py` at the
-repository root.
+repository root. `dojo_engine/` is a separate Cargo project.
 
 See `doc/TODO.md` for the roadmap (completed phases and open research
 directions) and `doc/bonanza/*.md` for conceptual background.
@@ -41,6 +41,11 @@ python scripts/bonanza/match.py --network-a a.pt --network-b b.pt --num-games 10
 pip install -e ".[dev]"
 pytest tests/
 ruff check .
+
+# Rust engine
+cd dojo_engine
+cargo test && cargo fmt --check && cargo clippy --all-targets -- -D warnings
+tools/phone.sh test     # the same tests on a phone connected over USB
 ```
 
 ## Architecture
@@ -85,6 +90,14 @@ All modules are in `src/shogi_dojo/nnue/`. They train a small evaluation network
 - `nnue_file.py` — read/write `nn.bin`; `IntegerNetwork.evaluate_raw` matches YaneuraOu's arithmetic exactly.
 - `trainer.py` — `NnueTrainer`: progress counted in positions, warmup + cosine LR, validation, `best/nn.bin`, resumable `last.pt`.
 - `scripts/nnue/evaluate_network.py` — validation loss of any `nn.bin`, e.g. Suisho5's as a reference.
+
+### dojo_engine
+
+A Shogi engine library in Rust without dependencies, for phones; `dojo_engine/README.md` has the plan and state. `src/lib.rs` gives the reading order.
+
+- `types`, `bitboard`, `attacks`, `zobrist`, `position`, `movegen`, `rules`, `sfen` — the rules. Squares are `file * 9 + rank`, as in YaneuraOu.
+- `nnue/` — reads `nn.bin` (K-P and HalfKP). Its feature numbers and integer arithmetic must equal `src/shogi_dojo/nnue/{features,nnue_file}.py`: change them together. `unsafe` is allowed only in `nnue/simd.rs`.
+- `search/` — alpha-beta. **A new search technique stays only if it wins a match against the version without it.** `usi.rs` and `src/bin/dojo_usi.rs` are the USI program.
 
 ## Testing Policy
 

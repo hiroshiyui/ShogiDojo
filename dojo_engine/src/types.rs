@@ -174,6 +174,16 @@ impl Move {
         if self.0 & Move::DROP == 0 { None } else { Some(Kind::ALL[(self.0 >> 7 & 127) as usize]) }
     }
 
+    /// The 16 bits, to store a move compactly.
+    pub(crate) const fn bits(self) -> u16 {
+        self.0
+    }
+
+    /// The reverse of [`bits`](Move::bits).
+    pub(crate) const fn from_bits(bits: u16) -> Move {
+        Move(bits)
+    }
+
     pub const fn is_promotion(self) -> bool {
         self.0 & Move::PROMOTE != 0
     }

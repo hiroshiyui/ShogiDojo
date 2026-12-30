@@ -7,6 +7,30 @@ on:
     branches: [main]
 
 jobs:
+  engine:
+    name: Rust engine tests & lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dojo_engine
+    steps:
+      - uses: actions/checkout@v4
+
+      # A fixed version, so that a new Rust release cannot fail old code.
+      - name: Install Rust
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --component rustfmt,clippy
+          rustup default 1.99.1
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Lint with clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run tests
+        run: cargo test
+
   python:
     name: Python tests & lint
     runs-on: ubuntu-latest

@@ -1,7 +1,7 @@
 //! Repetition, perpetual check, the entering-king declaration, and SFEN.
 
 use dojo_engine::rules::{
-    Outcome, Repetition, can_declare_win, declaration_points, outcome, repetition,
+    Outcome, Repetition, can_declare_win, declaration_points, outcome, repeats, repetition,
 };
 use dojo_engine::{Color, Move, Position, legal_moves, sfen};
 
@@ -40,6 +40,25 @@ fn perpetual_check_loses() {
     // The position before the first check comes back after 3, 7 and 11 moves.
     assert_eq!(result, (11, Repetition::PerpetualCheckBy(Color::Black)));
     assert_eq!(outcome(&position), Some(Outcome::Win(Color::White)));
+}
+
+/// A search already stops when a position comes back for the first time.
+#[test]
+fn repeats_notices_the_first_return() {
+    let mut position = Position::start();
+    for mv in ["2h3h", "8b7b", "3h2h", "7b8b"] {
+        assert_eq!(repeats(&position), None);
+        position.play(position.parse_move(mv).unwrap());
+    }
+    assert_eq!(repeats(&position), Some(Repetition::Draw));
+    assert_eq!(repetition(&position), None);
+
+    let mut position = sfen_position("8k/9/9/9/9/9/9/9/K6+R1 b - 1");
+    for mv in ["2i1i", "1a2a", "1i2i", "2a1a"] {
+        assert_eq!(repeats(&position), None);
+        position.play(position.parse_move(mv).unwrap());
+    }
+    assert_eq!(repeats(&position), Some(Repetition::PerpetualCheckBy(Color::Black)));
 }
 
 #[test]

@@ -1,0 +1,463 @@
+//! Looking ahead: which move is best?
+//!
+//! ## The idea
+//!
+//! **Negamax.** My best move is the one after which the opponent's best reply
+//! is worst for them. A position's score is therefore the highest of
+//! `-score(position after the move)` over all moves. At the end of each line
+//! the NNUE says who is better.
+//!
+//! **Alpha-beta.** Suppose I already have a move worth +100. If the opponent
+//! has a reply to my next candidate that leaves me with less, I need not know
+//! *how much* less. `alpha` is what I have already, `beta` what the opponent
+//! allows; a score outside this window cannot change the result, so the rest
+//! can be skipped.
+//!
+//! **Iterative deepening.** Search 1 move deep, then 2, then 3, and so on until
+//! the time is up. This costs little, because each round shows which moves to
+//! try first in the next one, and there is always a move ready.
+//!
+//! **Quiescence search** (静止探索). Stopping in the middle of an exchange of
+//! pieces would give nonsense. So at the end of a line, captures are followed
+//! until the position is quiet.
+//!
+//! The other modules: [`table`] remembers positions, [`ordering`] sorts the
+//! moves, [`time`] divides the thinking time.
+
+pub mod ordering;
+pub mod table;
+pub mod time;
+
+use crate::movegen::legal_moves;
+use crate::nnue::{Evaluator, Network};
+use crate::position::Position;
+use crate::rules::{Repetition, can_declare_win, repeats};
+use crate::types::Move;
+use ordering::{History, Picker, is_noisy};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::time::{Duration, Instant};
+use table::{Bound, Entry, Table};
+use time::Budget;
+
+/// The deepest line that can be searched.
+pub const MAX_PLY: usize = 128;
+
+/// Score for giving mate. Mate in n moves is `MATE - n`, so faster is better.
+pub const MATE: i32 = 30_000;
+/// Scores beyond this mean a forced mate.
+pub const MATE_LIMIT: i32 = MATE - MAX_PLY as i32;
+/// Score for winning because the opponent may not repeat checks. Below every
+/// mate, because the opponent can still deviate.
+const REPETITION_WIN: i32 = 28_000;
+/// The evaluation is kept below all of these.
+const MAX_EVALUATION: i32 = 27_000;
+const INFINITE: i32 = 32_000;
+
+/// When to stop. Without any limit, the search runs until it is stopped.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Limits {
+    pub depth: Option<i32>,
+    pub nodes: Option<u64>,
+    pub time: Option<Budget>,
+}
+
+/// What the search has found so far.
+#[derive(Clone, Debug)]
+pub struct Report {
+    pub depth: i32,
+    /// For the side to move; about 100 is a pawn. See [`MATE`].
+    pub score: i32,
+    /// Number of positions searched.
+    pub nodes: u64,
+    pub time: Duration,
+    /// The best play for both sides; starts with the best move.
+    pub line: Vec<Move>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Decision {
+    Play(Move),
+    /// There is no legal move.
+    Resign,
+    /// Declare the win by the entering-king rule (入玉宣言).
+    DeclareWin,
+}
+
+/// Choose a move. `report` is called after every completed depth. Setting
+/// `stop` ends the search early.
+pub fn search(
+    position: &Position,
+    network: &Network,
+    table: &Table,
+    limits: Limits,
+    stop: &AtomicBool,
+    report: &mut dyn FnMut(&Report),
+) -> (Decision, Report) {
+    let nothing = Report { depth: 0, score: 0, nodes: 0, time: Duration::ZERO, line: Vec::new() };
+    if can_declare_win(position) {
+        return (Decision::DeclareWin, Report { score: MATE, ..nothing });
+    }
+    let moves = legal_moves(position);
+    if moves.is_empty() {
+        return (Decision::Resign, Report { score: -MATE, ..nothing });
+    }
+    table.start_search();
+    let mut searcher = Searcher {
+        position: position.clone(),
+        evaluator: Evaluator::new(network),
+        table,
+        history: History::new(MAX_PLY + 1),
+        lines: vec![Vec::new(); MAX_PLY + 2],
+        nodes: 0,
+        start: Instant::now(),
+        limits,
+        stop,
+        stopped: false,
+    };
+    // If time runs out at once, any legal move is better than none.
+    let mut best = Report { line: vec![moves[0]], ..nothing };
+    let last_depth = limits.depth.unwrap_or(MAX_PLY as i32 - 1).clamp(1, MAX_PLY as i32 - 1);
+    for depth in 1..=last_depth {
+        let score = searcher.node(-INFINITE, INFINITE, depth, 0);
+        if searcher.stopped {
+            break; // this depth is incomplete, so keep the previous result
+        }
+        best = Report {
+            depth,
+            score,
+            nodes: searcher.nodes,
+            time: searcher.start.elapsed(),
+            line: searcher.lines[0].clone(),
+        };
+        report(&best);
+        // A mate within the searched depth cannot be improved.
+        if score.abs() >= MATE - depth && limits.time.is_some() {
+            break;
+        }
+        if let Some(budget) = limits.time {
+            // The next depth usually takes longer than all before together.
+            if best.time >= budget.soft / 2 || moves.len() == 1 {
+                break;
+            }
+        }
+    }
+    best.nodes = searcher.nodes;
+    best.time = searcher.start.elapsed();
+    (Decision::Play(best.line[0]), best)
+}
+
+struct Searcher<'a> {
+    position: Position,
+    evaluator: Evaluator<'a>,
+    table: &'a Table,
+    history: History,
+    /// The best line found from each distance to the root.
+    lines: Vec<Vec<Move>>,
+    nodes: u64,
+    start: Instant,
+    limits: Limits,
+    stop: &'a AtomicBool,
+    stopped: bool,
+}
+
+impl Searcher<'_> {
+    fn play(&mut self, mv: Move) {
+        self.evaluator.play(&self.position, mv);
+        self.position.play(mv);
+    }
+
+    fn undo(&mut self) {
+        self.position.undo();
+        self.evaluator.undo();
+    }
+
+    fn evaluate(&mut self) -> i32 {
+        self.evaluator.evaluate(&self.position).clamp(-MAX_EVALUATION, MAX_EVALUATION)
+    }
+
+    /// Count a position, and check now and then whether to stop.
+    fn count_node(&mut self) {
+        self.nodes += 1;
+        if self.limits.nodes.is_some_and(|limit| self.nodes >= limit) {
+            self.stopped = true;
+        }
+        if self.nodes.is_multiple_of(1024) {
+            let late = self.limits.time.is_some_and(|b| self.start.elapsed() >= b.hard);
+            if late || self.stop.load(Relaxed) {
+                self.stopped = true;
+            }
+        }
+    }
+
+    /// The end of the game by a rule other than mate, if it applies.
+    fn result_by_rule(&self, ply: usize) -> Option<i32> {
+        if let Some(repetition) = repeats(&self.position) {
+            return Some(match repetition {
+                Repetition::Draw => 0,
+                Repetition::PerpetualCheckBy(loser) if loser == self.position.side_to_move() => {
+                    -REPETITION_WIN
+                }
+                Repetition::PerpetualCheckBy(_) => REPETITION_WIN,
+            });
+        }
+        can_declare_win(&self.position).then_some(MATE - ply as i32)
+    }
+
+    /// Search `depth` more moves. `ply` is the distance from the root.
+    ///
+    /// The result is exact if it lies between `alpha` and `beta`. Otherwise it
+    /// only says that the score is at most, or at least, this. When
+    /// `self.stopped` is set, the result means nothing.
+    fn node(&mut self, mut alpha: i32, mut beta: i32, mut depth: i32, ply: usize) -> i32 {
+        // Look further when in check: the replies are few and forced.
+        let in_check = self.position.in_check();
+        if in_check {
+            depth += 1;
+        }
+        if depth <= 0 {
+            return self.quiescence(alpha, beta, ply);
+        }
+        self.lines[ply].clear();
+        self.count_node();
+        if self.stopped {
+            return 0;
+        }
+        let root = ply == 0;
+        if !root {
+            if let Some(score) = self.result_by_rule(ply) {
+                return score;
+            }
+            if ply >= MAX_PLY {
+                return self.evaluate();
+            }
+            // A mate closer to the root is already known: nothing here matters.
+            alpha = alpha.max(-MATE + ply as i32);
+            beta = beta.min(MATE - ply as i32 - 1);
+            if alpha >= beta {
+                return alpha;
+            }
+        }
+
+        // With a window of 1 we only ask "better than alpha, or not?".
+        let only_testing = beta - alpha == 1;
+        let key = self.position.key();
+        let known = self.table.get(key);
+        if let Some(entry) = known.filter(|entry| only_testing && entry.depth >= depth) {
+            let score = score_from_table(entry.score, ply);
+            let decides = match entry.bound {
+                Bound::Exact => true,
+                Bound::Lower => score >= beta,
+                Bound::Upper => score <= alpha,
+            };
+            if decides {
+                return score;
+            }
+        }
+
+        let moves = legal_moves(&self.position);
+        if moves.is_empty() {
+            return -MATE + ply as i32; // mated
+        }
+        let first = known.map_or(Move::NONE, |entry| entry.mv);
+        let picker = Picker::new(&self.position, &moves, first, &self.history, ply, false);
+        let old_alpha = alpha;
+        let mut best = -INFINITE;
+        let mut best_move = Move::NONE;
+        let mut quiet_tried = Vec::new();
+        for (number, mv) in picker.enumerate() {
+            let quiet = !is_noisy(&self.position, mv);
+            self.play(mv);
+            let mut score;
+            if number == 0 {
+                score = -self.node(-beta, -alpha, depth - 1, ply + 1);
+            } else {
+                // We expect the first move to be the best. Checking only
+                // whether this one is better is much cheaper than its score.
+                score = -self.node(-alpha - 1, -alpha, depth - 1, ply + 1);
+                if score > alpha && score < beta {
+                    score = -self.node(-beta, -alpha, depth - 1, ply + 1);
+                }
+            }
+            self.undo();
+            if self.stopped {
+                return 0;
+            }
+            if score > best {
+                best = score;
+                best_move = mv;
+            }
+            if score > alpha {
+                alpha = score;
+                self.remember_line(mv, ply);
+            }
+            if alpha >= beta {
+                if quiet {
+                    self.history.reward(&self.position, mv, &quiet_tried, depth, ply);
+                }
+                break;
+            }
+            if quiet {
+                quiet_tried.push(mv);
+            }
+        }
+        let bound = if best >= beta {
+            Bound::Lower
+        } else if best > old_alpha {
+            Bound::Exact
+        } else {
+            Bound::Upper
+        };
+        let score = score_to_table(best, ply);
+        self.table.put(key, Entry { mv: best_move, score, depth, bound });
+        best
+    }
+
+    /// Follow captures until the position is quiet.
+    fn quiescence(&mut self, mut alpha: i32, beta: i32, ply: usize) -> i32 {
+        self.lines[ply].clear();
+        self.count_node();
+        if self.stopped {
+            return 0;
+        }
+        if let Some(score) = self.result_by_rule(ply) {
+            return score;
+        }
+        if ply >= MAX_PLY {
+            return self.evaluate();
+        }
+        // When in check, all moves must be tried, and passing is no option.
+        let in_check = self.position.in_check();
+        let mut best = -MATE + ply as i32;
+        if !in_check {
+            // The player need not capture, so the score is at least this.
+            best = self.evaluate();
+            if best >= beta {
+                return best;
+            }
+            alpha = alpha.max(best);
+        }
+        let moves = legal_moves(&self.position);
+        if moves.is_empty() {
+            return -MATE + ply as i32;
+        }
+        let picker = Picker::new(&self.position, &moves, Move::NONE, &self.history, ply, !in_check);
+        for mv in picker {
+            self.play(mv);
+            let score = -self.quiescence(-beta, -alpha, ply + 1);
+            self.undo();
+            if self.stopped {
+                return 0;
+            }
+            best = best.max(score);
+            if score > alpha {
+                alpha = score;
+                self.remember_line(mv, ply);
+                if alpha >= beta {
+                    break;
+                }
+            }
+        }
+        best
+    }
+
+    /// The best line from here is this move and the best line after it.
+    fn remember_line(&mut self, mv: Move, ply: usize) {
+        let (here, next) = self.lines.split_at_mut(ply + 1);
+        here[ply].clear();
+        here[ply].push(mv);
+        here[ply].extend_from_slice(&next[0]);
+    }
+}
+
+// "Mate in 5 from the root" depends on where the position was found. The table
+// must store "mate in 3 from here" instead.
+
+fn score_to_table(score: i32, ply: usize) -> i32 {
+    if score >= MATE_LIMIT {
+        score + ply as i32
+    } else if score <= -MATE_LIMIT {
+        score - ply as i32
+    } else {
+        score
+    }
+}
+
+fn score_from_table(score: i32, ply: usize) -> i32 {
+    if score >= MATE_LIMIT {
+        score - ply as i32
+    } else if score <= -MATE_LIMIT {
+        score + ply as i32
+    } else {
+        score
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/common/mod.rs"]
+#[allow(dead_code)]
+mod common;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::nnue::features::FeatureSet;
+    use ordering::is_pointless;
+
+    /// The search without any skipping: simple, slow, and surely right.
+    fn plain_negamax(searcher: &mut Searcher, mut depth: i32, ply: usize) -> i32 {
+        if searcher.position.in_check() {
+            depth += 1;
+        }
+        if depth <= 0 {
+            return searcher.quiescence(-INFINITE, INFINITE, ply);
+        }
+        if ply > 0
+            && let Some(score) = searcher.result_by_rule(ply)
+        {
+            return score;
+        }
+        let mut best = -MATE + ply as i32;
+        for &mv in legal_moves(&searcher.position).iter() {
+            if !is_pointless(&searcher.position, mv) {
+                searcher.play(mv);
+                best = best.max(-plain_negamax(searcher, depth - 1, ply + 1));
+                searcher.undo();
+            }
+        }
+        best
+    }
+
+    #[test]
+    fn skipping_moves_does_not_change_the_score() {
+        let network = Network::from_bytes(&common::random_file(FeatureSet::Kp)).unwrap();
+        let stop = AtomicBool::new(false);
+        let lines = include_str!("../../tests/legal_moves.txt").lines();
+        let mut compared = 0;
+        for line in lines.step_by(75) {
+            let position: Position = line.split('|').next().unwrap().parse().unwrap();
+            let moves = legal_moves(&position).len();
+            if moves == 0 || moves > 120 || can_declare_win(&position) {
+                continue;
+            }
+            let table = Table::new(1);
+            let limits = Limits { depth: Some(2), ..Limits::default() };
+            let (_, report) = search(&position, &network, &table, limits, &stop, &mut |_| {});
+            let mut searcher = Searcher {
+                position: position.clone(),
+                evaluator: Evaluator::new(&network),
+                table: &table,
+                history: History::new(MAX_PLY + 1),
+                lines: vec![Vec::new(); MAX_PLY + 2],
+                nodes: 0,
+                start: Instant::now(),
+                limits: Limits::default(),
+                stop: &stop,
+                stopped: false,
+            };
+            assert_eq!(report.score, plain_negamax(&mut searcher, 2, 0), "{position}");
+            compared += 1;
+        }
+        assert!(compared >= 20, "only {compared} positions");
+    }
+}

@@ -50,7 +50,8 @@ Bonanza" below).
 - [ ] **NNUE with alpha-beta search** *(in progress)*. A small network
   that is very fast on a CPU, so it may suit phones best. The trainer
   exists (`train_nnue.py`, `doc/nnue/NNUE_Training.md`); the engine is
-  YaneuraOu. Still open: matches against v3 and Suisho5, and above all
+  our own, in Rust (`dojo_engine/`): rules, evaluation and a basic search
+  are done. Still open: a stronger search, several CPU cores, and above all
   matches at equal thinking time on the target phone.
 - [ ] **Transformer trunk** *(research idea)*. Replace the convolutional
   trunk with attention over board squares and hand pieces. Drops fit

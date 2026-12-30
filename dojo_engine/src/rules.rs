@@ -25,10 +25,21 @@ pub enum Outcome {
 /// Has this position occurred four times? Board, hands and side to move must
 /// all be the same.
 pub fn repetition(position: &Position) -> Option<Repetition> {
+    occurred(position, 4)
+}
+
+/// Has this position occurred before, even once? If both players keep to their
+/// moves, it will happen four times, so a search need not look further.
+pub fn repeats(position: &Position) -> Option<Repetition> {
+    occurred(position, 2)
+}
+
+/// The result if this is at least the `times`-th occurrence of the position.
+fn occurred(position: &Position, times: usize) -> Option<Repetition> {
     let states = &position.states;
     let now = states.len() - 1;
     let key = states[now].key;
-    let mut times = 1;
+    let mut found = 1;
     let mut index = now;
     // The same player must be to move, so look at every second position.
     while index >= 2 {
@@ -36,9 +47,9 @@ pub fn repetition(position: &Position) -> Option<Repetition> {
         if states[index].key != key {
             continue;
         }
-        times += 1;
-        if times == 4 {
-            // Since the first time, each player has made this many moves.
+        found += 1;
+        if found == times {
+            // Since then, each player has made this many moves.
             let moves_each = (now - index) / 2;
             let always_checked =
                 |color: Color| states[now].check_run[color as usize] as usize >= moves_each;

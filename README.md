@@ -2,7 +2,7 @@
 
 Research code for training neural networks to play Shogi (Japanese Chess) with the **Bonanza method**: supervised learning from game records (kifu). A residual network learns to predict the move that was played and the result of the game. There is no self-play and no search during training, just a dataset and a training loop. A Monte Carlo tree search (MCTS) is included for playing matches between trained networks.
 
-The repository also trains small **NNUE** networks for the YaneuraOu alpha-beta engine, aimed at phones: see [NNUE_Training.md](doc/nnue/NNUE_Training.md).
+The repository also trains small **NNUE** networks aimed at phones ([NNUE_Training.md](doc/nnue/NNUE_Training.md)), and contains [dojo_engine](dojo_engine/README.md), our own alpha-beta engine in Rust that plays with them. They also work in the YaneuraOu engine.
 
 New members should start with the [Bonanza reference](doc/bonanza/Bonanza_Reference.md).
 
@@ -14,6 +14,7 @@ New members should start with the [Bonanza reference](doc/bonanza/Bonanza_Refere
 | [Network_and_Search.md](doc/bonanza/Network_and_Search.md) | Network architecture, input and move encoding, tree search, matches |
 | [Deployment.md](doc/bonanza/Deployment.md) | How to use an exported network outside Python |
 | [NNUE_Training.md](doc/nnue/NNUE_Training.md) | NNUE networks: data, training, use in YaneuraOu |
+| [dojo_engine](dojo_engine/README.md) | The Rust engine: rules, evaluation, search, USI program |
 | [TODO.md](doc/TODO.md) | Roadmap |
 
 Earlier revisions also contained a different NNUE pipeline and an AlphaZero self-play pipeline. They were removed before release 0.0.1 and remain in the git history (last present in commit `ddfc657`).
@@ -30,6 +31,7 @@ ShogiDojo/
 ├── tests/bonanza/             # Test suite
 ├── doc/bonanza/               # Reference documents
 ├── (the same folders with nnue/ instead of bonanza/)
+├── dojo_engine/               # Alpha-beta engine in Rust (its own Cargo project)
 ├── bonanza.onnx, bonanza_v2.onnx, bonanza_v3.onnx   # Exported trained networks
 └── pyproject.toml
 ```
@@ -43,6 +45,7 @@ See [CLAUDE.md](CLAUDE.md) for the full module-by-module breakdown.
 - NumPy, PyYAML
 - python-shogi (legal-move generation and CSA parsing)
 - For NNUE training only: a C++ compiler (`g++` or `clang++`)
+- For `dojo_engine` only: Rust ≥ 1.88
 
 ## Setup
 

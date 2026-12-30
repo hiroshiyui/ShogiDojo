@@ -1,14 +1,14 @@
 # dojo_engine
 
-A Shogi engine library in Rust, written from scratch by the Shogi Dojo project.
+A Shogi engine library in Rust, written from scratch as a part of Shogi Dojo.
 It is meant to play well on a mid-range phone with short thinking times.
 
 | Step | State |
 |---|---|
 | 1. Rules | done |
-| 2. NNUE evaluation (`nn.bin` from [ShogiDojo](https://github.com/hiroshiyui/ShogiDojo)) | done |
-| 3. Alpha-beta search and a USI program | next |
-| 4. Stronger search, one tested technique at a time | planned |
+| 2. NNUE evaluation (`nn.bin` from [`train_nnue.py`](../doc/nnue/NNUE_Training.md)) | done |
+| 3. Alpha-beta search and a USI program | done |
+| 4. Stronger search, one tested technique at a time | next |
 | 5. Several CPU cores, tests on the phone | planned |
 
 The library knows nothing about any app or user interface.
@@ -55,6 +55,30 @@ Speed on one core, including move generation (`evaluate nn.bin --speed`,
 | Nokia G50 (Snapdragon 480) | 0.17 million/s | 0.29 million/s (`sdot`) |
 | PC, while also training a network | 0.18 million/s | 0.88 million/s (AVX2) |
 
+## Search
+
+`src/search/mod.rs` explains the method: alpha-beta with iterative deepening, a
+quiescence search for captures, a table of known positions, and move ordering.
+It is the plain version on purpose. Stronger techniques come next, and each one
+stays only if it wins a match.
+
+To play against it in an app such as ShogiHome, register this program as a USI
+engine and set its option `EvalFile` to an `nn.bin`:
+
+```bash
+cargo build --release --bin dojo_usi      # target/release/dojo_usi
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `EvalFile` | `nn.bin` | The network |
+| `USI_Hash` | 64 | Size of the table of known positions, in MB |
+| `FV_SCALE` | 16 | Divides the scores: 16 for our networks, 24 for Suisho5's |
+| `NetworkDelay` | 100 | Milliseconds of each move kept back for delays |
+
+On one core of the Nokia G50 it searches about 350,000 positions per second and
+reaches depth 8 from the starting position within 5 seconds (2026-12-30).
+
 ## Testing
 
 ```bash
@@ -72,6 +96,9 @@ The move generator is compared with two independent programs:
 
 The evaluation gave exactly YaneuraOu's score in all 3,000 positions, for a K-P
 network and for Suisho5's HalfKP network (checked by hand on 2026-12-30).
+
+The search is compared with a simple version that skips nothing: the scores must
+be equal. And whenever it claims a mate, the tests play it out.
 
 To run the tests or a program on a phone connected with USB debugging:
 
