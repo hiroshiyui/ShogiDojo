@@ -318,6 +318,8 @@ impl Searcher<'_> {
                     continue;
                 }
             }
+            // Must be read before the move is played.
+            let past = if quiet { self.history.score(&self.position, mv) } else { 0 };
             self.play(mv);
             let mut score;
             if number == 0 {
@@ -327,10 +329,11 @@ impl Searcher<'_> {
                 // whether this one is better is much cheaper than its score.
                 // Late moves are rarely good, so look at them less deeply at
                 // first, and properly only if they surprise us ("late move
-                // reductions").
+                // reductions"). How well a move did elsewhere decides how much
+                // less.
                 let checks = in_check || self.position.in_check();
                 let less = if self.selective && quiet && !checks && depth >= 3 && number >= 3 {
-                    reduction(depth, number)
+                    reduction(depth, number, past)
                 } else {
                     0
                 };
@@ -494,9 +497,13 @@ fn decisive_score(entry: Entry, alpha: i32, beta: i32, ply: usize) -> Option<i32
 }
 
 /// How much less deeply to search the move with this number (0 is the first).
-fn reduction(depth: i32, number: usize) -> i32 {
+///
+/// `past` is the move's history score: moves that were good in other positions
+/// are searched up to 2 deeper, moves that were bad up to 2 less deeply.
+fn reduction(depth: i32, number: usize, past: i32) -> i32 {
     let reduction = (depth as f32).ln() * (number as f32).ln() / 2.0 + 0.5;
-    (reduction as i32).min(depth - 2)
+    let change = (past / 3000).clamp(-2, 2);
+    (reduction as i32 - change).clamp(0, depth - 2)
 }
 
 // "Mate in 5 from the root" depends on where the position was found. The table
@@ -533,6 +540,26 @@ mod tests {
 
     use crate::nnue::features::FeatureSet;
     use ordering::is_pointless;
+
+    #[test]
+    fn history_changes_the_reduction() {
+        let neutral = reduction(10, 20, 0);
+        assert!(neutral > 2);
+        assert_eq!(reduction(10, 20, 2999), neutral);
+        assert_eq!(reduction(10, 20, 3000), neutral - 1);
+        assert_eq!(reduction(10, 20, -3000), neutral + 1);
+        // Never by more than 2.
+        assert_eq!(reduction(10, 20, 16_000), neutral - 2);
+        assert_eq!(reduction(10, 20, -16_000), neutral + 2);
+        // Never deeper than normal, and at least one move remains to be searched.
+        for depth in 3..40 {
+            for number in 3..100 {
+                for past in [-16_000, 0, 16_000] {
+                    assert!((0..=depth - 2).contains(&reduction(depth, number, past)));
+                }
+            }
+        }
+    }
 
     /// The search without any skipping: simple, slow, and surely right.
     fn plain_negamax(searcher: &mut Searcher, depth: i32, ply: usize) -> i32 {

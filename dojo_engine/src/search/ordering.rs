@@ -145,7 +145,8 @@ impl History {
         if killers[0] != best {
             *killers = [best, killers[0]];
         }
-        let bonus = (depth * depth).min(HISTORY_LIMIT / 8);
+        // A deeper search is better evidence.
+        let bonus = (150 * depth).min(HISTORY_LIMIT / 8);
         self.adjust(position, best, bonus);
         for &mv in tried {
             self.adjust(position, mv, -bonus);
@@ -156,6 +157,12 @@ impl History {
         let slot = self.slot(position, mv);
         // The second part pulls the value back, so it never exceeds the limit.
         *slot += bonus - *slot * bonus.abs() / HISTORY_LIMIT;
+    }
+
+    /// How good this quiet move was in other positions, from `-HISTORY_LIMIT`
+    /// to `HISTORY_LIMIT`; 0 if unknown. Call it before the move is played.
+    pub fn score(&self, position: &Position, mv: Move) -> i32 {
+        self.get(position.side_to_move(), moving_kind(position, mv), mv)
     }
 
     fn get(&self, color: Color, kind: Kind, mv: Move) -> i32 {
@@ -231,6 +238,23 @@ impl Iterator for Picker<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_remembers_good_and_bad_moves() {
+        let position = Position::start();
+        let [good, bad, other] = ["2g2f", "9g9f", "7g7f"].map(|m| position.parse_move(m).unwrap());
+        let mut history = History::new(4);
+        history.reward(&position, good, &[bad], 5, 0);
+        assert_eq!(history.score(&position, good), 750);
+        assert_eq!(history.score(&position, bad), -750);
+        assert_eq!(history.score(&position, other), 0);
+        // However often it happens, the scores stay within the limit.
+        for _ in 0..1000 {
+            history.reward(&position, good, &[bad], 30, 0);
+        }
+        assert!((HISTORY_LIMIT / 2..=HISTORY_LIMIT).contains(&history.score(&position, good)));
+        assert!((-HISTORY_LIMIT..=-HISTORY_LIMIT / 2).contains(&history.score(&position, bad)));
+    }
 
     /// The exact result of the exchange, found by trying thresholds.
     fn gain(sfen: &str, mv: &str) -> i32 {

@@ -117,7 +117,15 @@ around it. A surprising single result deserves a second look.
 - **2, prune moves that lose material**: lost, -113 (-192 to -44). Our limits
   (60 points per remaining move for quiet moves, 100 for captures) were guesses.
   YaneuraOu's warning fits: in Shogi, a sacrifice often leads to mate.
+- **3, mate in one**: lost, -61 (-116 to -9), although it cost only about 7% of
+  the speed. YaneuraOu measured its gain at 1 second per move or more; we played
+  at 0.06 seconds. Worth another try with longer thinking times.
 - **4, #7 with exceptions**: lost again, -45 (-95 to +3).
+- **5, history decides the reduction**: undecided at first, +25 (+1 to +49)
+  after 800 games. A new, longer match then won, +41 (+14 to +69), so it is in
+  the engine. Adding continuation history to it gave -7 (-36 to +22) and +14
+  (-9 to +37) in two settings, against the version without either: no proven
+  gain, so it is not.
 
 ## The list
 
