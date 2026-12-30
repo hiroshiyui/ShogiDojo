@@ -28,7 +28,7 @@ removing it and playing thousands of games. The values are from the comments in
 |---|---|---|---|
 | Late move reductions (LMR) | ~200 | ~98 | has it |
 | Pruning at shallow depth, all kinds together | ~200 | ~98 | part of it (#4) |
-| – of this: captures and moves that lose material (SEE) | ~45 | ~12 | **missing** |
+| – of this: captures and moves that lose material (SEE) | ~45 | ~12 | only for captures in the quiescence search; more lost its match |
 | – of this: moves with a bad history | ~20 | ~2 | **missing** |
 | Singular extensions | ~70 | ~58 | has it |
 | Reverse futility pruning ("child node") | ~50 | ~25 | has it |
@@ -61,8 +61,8 @@ Stockfish, and its comments explain where Shogi is different:
   at 1 second and +35 at 6 seconds per move (2016). Chess engines do not need
   this. In Shogi, dropped pieces make sudden mates common.
 - **Extending every check is dangerous.** With pieces in hand, a player can give
-  check many times in a row, and the search explodes. Our engine does extend
-  every check.
+  check many times in a row, and the search explodes. Our engine extended every
+  check until a match confirmed this advice.
 - **Singular extensions need a larger margin** than in chess. In most Shogi
   positions one move is much better than the rest, so with the chess value
   nearly every move would be extended. Its advice: set it so that about 10% of
@@ -136,19 +136,20 @@ around it. A surprising single result deserves a second look.
 
 ## The list
 
-Ordered by expected gain, and by how sure we are of it, against the work.
+Ordered by expected gain, and by how sure we are of it, against the work. The
+results are under "Progress on the list".
 
-| | Technique | Why | Work |
-|---|---|---|---|
-| 1 | **Extend fewer checks** (or none) | Shogi-specific warning; almost worthless in chess; we extend all | tiny |
-| 2 | **Prune moves that lose material** at shallow depth | ~45 in SF 11; the calculation (`exchange_gains`) exists | small |
-| 3 | **Mate in one** in the quiescence search | +37, measured in Shogi | medium |
-| 4 | **#7 again**, with exceptions for checks and taking back | about half of our work is in this search | small |
-| 5 | **History decides the reduction**, then *continuation history* (which reply works after which move) | ~30 and ~20 | medium |
-| 6 | **Singular extensions** with a margin set for Shogi | ~60–70, but hard to set right | medium |
-| 7 | **Generate moves in stages** | speed: 1% is worth about 2 Elo | medium |
-| 8 | **Checks in the quiescence search**, first step only | king attacks decide games; YaneuraOu describes it as an option | medium |
-| 9 | **Tune the numbers** in all of these by automatic matches | ours are guesses | computer time |
+| | Technique | Why | Work | State |
+|---|---|---|---|---|
+| 1 | **Extend fewer checks** (or none) | Shogi-specific warning; almost worthless in chess | tiny | in the engine: none |
+| 2 | **Prune moves that lose material** at shallow depth | ~45 in SF 11; the calculation (`exchange_gains`) exists | small | lost |
+| 3 | **Mate in one** in the quiescence search | +37, measured in Shogi | medium | lost; try again with longer times |
+| 4 | **#7 again**, with exceptions for checks and taking back | about half of our work is in this search | small | lost |
+| 5 | **History decides the reduction**, then *continuation history* (which reply works after which move) | ~30 and ~20 | medium | first part in the engine; second not proven |
+| 6 | **Singular extensions** with a margin set for Shogi | ~60–70, but hard to set right | medium | in the engine |
+| 7 | **Generate moves in stages** | speed: 1% is worth about 2 Elo | medium | being tested |
+| 8 | **Checks in the quiescence search**, first step only | king attacks decide games; YaneuraOu describes it as an option | medium | won, not in the engine yet |
+| 9 | **Tune the numbers** in all of these by automatic matches | ours are guesses | computer time | open |
 
 Not worth trying soon: razoring, ProbCut, a second search after a null move.
 
