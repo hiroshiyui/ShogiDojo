@@ -1,8 +1,9 @@
 # NNUE Training
 
 How we train a small evaluation network for a classic alpha-beta engine, and
-why. The result is a file called `nn.bin` that the
-[YaneuraOu](https://github.com/yaneurao/YaneuraOu) (やねうら王) engine can load.
+why. The result is a file called `nn.bin` that our own engine
+([dojo_engine](../../dojo_engine/README.md)) and
+[YaneuraOu](https://github.com/yaneurao/YaneuraOu) (やねうら王) can load.
 
 ## 1. Why a second kind of network?
 
@@ -61,6 +62,14 @@ cd "$SHOGIDOJO_DATA_DIR"
 # Both files are called shuffled.bin, so the big one goes into a subfolder:
 7z x shogi_suisho5_depth9/shuffled.7z.001 -oshogi_suisho5_depth9/train
 ```
+
+`7z` must end with "Everything is Ok". It compares the data with a checksum, but
+only while unpacking, not again after it was written to the disk.
+
+**If a file fails its check although the size is right**, suspect the hardware.
+It happened to us twice in eight files: exactly one bit was wrong each time, and
+a new download was fine. Test the memory and try another USB cable. If a USB
+disk disconnects by itself, also switch off USB power saving for it.
 
 Paths in `configs/nnue/*.yaml` are relative to that folder. Training output goes
 there too (`nnue_runs/`).
@@ -176,7 +185,11 @@ better predictions do not always mean stronger play.
 
 ## 5. Playing with the network
 
-YaneuraOu needs a build that matches the network's shape:
+**In `dojo_engine`:** set its option `EvalFile` to the `nn.bin`. Its
+[README](../../dojo_engine/README.md) shows how to use it in a Shogi app and in
+matches.
+
+**In YaneuraOu:** it needs a build that matches the network's shape:
 
 | Network | `YANEURAOU_EDITION` |
 |---|---|

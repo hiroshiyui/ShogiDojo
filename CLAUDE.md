@@ -79,7 +79,7 @@ All modules are in `src/shogi_dojo/bonanza/`.
 
 ### NNUE
 
-All modules are in `src/shogi_dojo/nnue/`. They train a small evaluation network from another engine's scores and write an `nn.bin` for the YaneuraOu engine, which does the searching. Background: `doc/nnue/NNUE_Training.md`.
+All modules are in `src/shogi_dojo/nnue/`. They train a small evaluation network from another engine's scores and write an `nn.bin` for an alpha-beta engine, which does the searching: our `dojo_engine`, or YaneuraOu. Background: `doc/nnue/NNUE_Training.md`.
 
 - `paths.py` — config paths are relative to the environment variable `SHOGIDOJO_DATA_DIR`. **Never write a machine's real dataset path into code, configs or docs.**
 - `packed_sfen.py` — the 40-byte `PackedSfenValue` record, with a readable Python decoder and encoder.
