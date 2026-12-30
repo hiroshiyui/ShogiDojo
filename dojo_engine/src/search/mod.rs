@@ -153,6 +153,8 @@ struct Searcher<'a> {
     excluded: Vec<Move>,
     /// The depth of the current search from the root.
     root_depth: i32,
+    /// The evaluation at each distance from the root; `-INFINITE` when in check.
+    evaluations: Vec<i32>,
     nodes: u64,
     start: Instant,
     limits: Limits,
@@ -179,6 +181,7 @@ impl<'a> Searcher<'a> {
             lines: vec![Vec::new(); MAX_PLY + 2],
             excluded: vec![Move::NONE; MAX_PLY + 2],
             root_depth: 0,
+            evaluations: vec![-INFINITE; MAX_PLY + 2],
             nodes: 0,
             start: Instant::now(),
             limits,
@@ -308,9 +311,13 @@ impl<'a> Searcher<'a> {
 
         // Here, a wrong guess does little harm, so guessing is allowed.
         let guess = self.selective && only_testing && !in_check && !root;
-        let evaluation = if guess { self.evaluate() } else { -INFINITE };
+        let evaluation = if in_check { -INFINITE } else { self.evaluate() };
+        self.evaluations[ply] = evaluation;
+        // Is our position better than at our last turn? Then things go our way
+        // and a good result is likely. Otherwise, late moves deserve less time.
+        let improving = ply >= 2 && is_improving(self.evaluations[ply - 2], evaluation);
         if guess && complete && beta.abs() < MATE_LIMIT {
-            if let Some(score) = self.far_ahead(evaluation, beta, depth, ply) {
+            if let Some(score) = self.far_ahead(evaluation, improving, beta, depth, ply) {
                 return score;
             }
             if self.stopped {
@@ -384,7 +391,7 @@ impl<'a> Searcher<'a> {
                 // less.
                 let checks = in_check || self.position.in_check();
                 let less = if self.selective && quiet && !checks && depth >= 3 && number >= 3 {
-                    reduction(depth, number, past)
+                    reduction(depth, number, past, improving)
                 } else {
                     0
                 };
@@ -452,10 +459,18 @@ impl<'a> Searcher<'a> {
     /// Is this position so good for the side to move that we can stop here? If
     /// so, returns a score of at least `beta`. This is a guess that is wrong now
     /// and then, but the time saved makes the search much deeper.
-    fn far_ahead(&mut self, evaluation: i32, beta: i32, depth: i32, ply: usize) -> Option<i32> {
+    fn far_ahead(
+        &mut self,
+        evaluation: i32,
+        improving: bool,
+        beta: i32,
+        depth: i32,
+        ply: usize,
+    ) -> Option<i32> {
         // Ahead by about a pawn for every move left to search: the opponent
-        // will hardly catch up ("reverse futility pruning").
-        if depth <= 6 && evaluation - 100 * depth >= beta {
+        // will hardly catch up ("reverse futility pruning"). If our position is
+        // improving, one pawn less is enough.
+        if depth <= 6 && evaluation - 100 * (depth - improving as i32) >= beta {
             return Some(evaluation);
         }
         // Let the opponent move twice in a row. If we are still ahead after a
@@ -570,14 +585,22 @@ fn singular_goal(entry: Entry, depth: i32, ply: usize) -> Option<i32> {
     (entry.mv != Move::NONE && reliable && score.abs() < MATE_LIMIT).then_some(score - 4 * depth)
 }
 
+/// Compare with our last turn, two moves ago. In check there is no evaluation,
+/// and without one we do not claim an improvement.
+fn is_improving(before: i32, now: i32) -> bool {
+    before > -INFINITE && now > before
+}
+
 /// How much less deeply to search the move with this number (0 is the first).
 ///
 /// `past` is the move's history score: moves that were good in other positions
-/// are searched up to 2 deeper, moves that were bad up to 2 less deeply.
-fn reduction(depth: i32, number: usize, past: i32) -> i32 {
+/// are searched up to 2 deeper, moves that were bad up to 2 less deeply. If our
+/// position is not `improving`, all late moves are searched 1 less deeply.
+fn reduction(depth: i32, number: usize, past: i32, improving: bool) -> i32 {
     let reduction = (depth as f32).ln() * (number as f32).ln() / 2.0 + 0.5;
     let change = (past / 3000).clamp(-2, 2);
-    (reduction as i32 - change).clamp(0, depth - 2)
+    let less = (reduction as i32 - change).clamp(0, depth - 2);
+    (less + !improving as i32).min(depth - 2)
 }
 
 // "Mate in 5 from the root" depends on where the position was found. The table
@@ -617,22 +640,32 @@ mod tests {
 
     #[test]
     fn history_changes_the_reduction() {
-        let neutral = reduction(10, 20, 0);
+        let neutral = reduction(10, 20, 0, true);
         assert!(neutral > 2);
-        assert_eq!(reduction(10, 20, 2999), neutral);
-        assert_eq!(reduction(10, 20, 3000), neutral - 1);
-        assert_eq!(reduction(10, 20, -3000), neutral + 1);
+        assert_eq!(reduction(10, 20, 2999, true), neutral);
+        assert_eq!(reduction(10, 20, 3000, true), neutral - 1);
+        assert_eq!(reduction(10, 20, -3000, true), neutral + 1);
         // Never by more than 2.
-        assert_eq!(reduction(10, 20, 16_000), neutral - 2);
-        assert_eq!(reduction(10, 20, -16_000), neutral + 2);
+        assert_eq!(reduction(10, 20, 16_000, true), neutral - 2);
+        assert_eq!(reduction(10, 20, -16_000, true), neutral + 2);
         // Never deeper than normal, and at least one move remains to be searched.
         for depth in 3..40 {
             for number in 3..100 {
                 for past in [-16_000, 0, 16_000] {
-                    assert!((0..=depth - 2).contains(&reduction(depth, number, past)));
+                    assert!((0..=depth - 2).contains(&reduction(depth, number, past, true)));
                 }
             }
         }
+    }
+
+    #[test]
+    fn improving_positions_are_searched_deeper() {
+        assert!(is_improving(50, 80));
+        assert!(!is_improving(80, 80));
+        assert!(!is_improving(80, -INFINITE)); // in check now
+        assert!(!is_improving(-INFINITE, 80)); // in check before
+        assert_eq!(reduction(10, 20, 0, false), reduction(10, 20, 0, true) + 1);
+        assert_eq!(reduction(3, 90, 0, false), 1); // still searches one move
     }
 
     #[test]

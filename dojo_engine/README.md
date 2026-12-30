@@ -74,6 +74,7 @@ Results so far, at 60 ms per move with a K-P network (2026-12-30):
 | No extra depth for checks | 726 | 54.7% | +33 (+7 to +59) |
 | History decides the reduction | 622 | 55.9% | +41 (+14 to +69) |
 | Singular extensions with multi-cut | 148 | 60.8% | +76 (+28 to +128) |
+| Noticing whether the position is improving | 120 | 66.7% | +120 (+54 to +196) |
 
 Tried and left out:
 
@@ -86,6 +87,10 @@ Tried and left out:
 | Mate in one before the quiescence search | 144 | 41.3% | -61 (-116 to -9) |
 | Continuation history (the better of two settings) | 800 | 52.0% | +14 (-9 to +37) |
 | Singular extensions with twice the margin, without multi-cut | 800 | 53.2% | +23 (-1 to +46) |
+| Checks at the start of the quiescence search, alone | 234 | 58.5% | +60 (+18 to +104) |
+| The same, on top of "improving" | 318 | 46.7% | -23 (-60 to +14) |
+| Skipping moves with a bad history at shallow depth | 796 | 51.4% | +10 (-12 to +32) |
+| Generating moves in stages | 1200 | 52.2% | +16 (-4 to +35) |
 
 What to try next, and why:
 [Search_Techniques.md](../doc/nnue/Search_Techniques.md).

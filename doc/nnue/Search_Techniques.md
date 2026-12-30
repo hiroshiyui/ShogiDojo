@@ -29,7 +29,7 @@ removing it and playing thousands of games. The values are from the comments in
 | Late move reductions (LMR) | ~200 | ~98 | has it |
 | Pruning at shallow depth, all kinds together | ~200 | ~98 | part of it (#4) |
 | – of this: captures and moves that lose material (SEE) | ~45 | ~12 | only for captures in the quiescence search; more lost its match |
-| – of this: moves with a bad history | ~20 | ~2 | **missing** |
+| – of this: moves with a bad history | ~20 | ~2 | tried, not proven |
 | Singular extensions | ~70 | ~58 | has it |
 | Reverse futility pruning ("child node") | ~50 | ~25 | has it |
 | Null move pruning | ~40 | ~22 | has it |
@@ -133,6 +133,19 @@ around it. A surprising single result deserves a second look.
   moves counted as singular, more than YaneuraOu advises. But both other margins
   were no better against this one: 2 points gave -27 (-67 to +12) and 8 points,
   with multi-cut, -2 (-27 to +23). So 4 stays.
+- **Not on the list: is the position improving?** The engine compares its
+  evaluation with the one at its last turn. If it did not get better, late moves
+  are searched 1 less deeply; if it did, reverse futility pruning needs one pawn
+  less. This won, +120 (+54 to +196), and is in the engine. The match was short,
+  so the real gain is probably smaller.
+- **7, moves in stages**: +16 (-4 to +35) after 1,200 games, not proven. It
+  tries the move from the table before generating the others. It seemed about
+  11% faster, but the PC was busy, so measure that again.
+- **8, checks in the quiescence search**: won alone, +60 (+18 to +104), but on
+  top of "improving" it brought nothing, -23 (-60 to +14). Left out. Another
+  example that techniques overlap.
+- **Moves with a bad history**, skipped at shallow depth: +10 (-12 to +32) after
+  796 games, not proven.
 
 ## The list
 
@@ -147,8 +160,8 @@ results are under "Progress on the list".
 | 4 | **#7 again**, with exceptions for checks and taking back | about half of our work is in this search | small | lost |
 | 5 | **History decides the reduction**, then *continuation history* (which reply works after which move) | ~30 and ~20 | medium | first part in the engine; second not proven |
 | 6 | **Singular extensions** with a margin set for Shogi | ~60–70, but hard to set right | medium | in the engine |
-| 7 | **Generate moves in stages** | speed: 1% is worth about 2 Elo | medium | being tested |
-| 8 | **Checks in the quiescence search**, first step only | king attacks decide games; YaneuraOu describes it as an option | medium | won, not in the engine yet |
+| 7 | **Generate moves in stages** | speed: 1% is worth about 2 Elo | medium | not proven; measure the speed again |
+| 8 | **Checks in the quiescence search**, first step only | king attacks decide games; YaneuraOu describes it as an option | medium | won alone, but adds nothing now |
 | 9 | **Tune the numbers** in all of these by automatic matches | ours are guesses | computer time | open |
 
 Not worth trying soon: razoring, ProbCut, a second search after a null move.
