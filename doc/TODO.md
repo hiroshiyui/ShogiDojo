@@ -49,10 +49,16 @@ Bonanza" below).
   random play. Needs the batched search above first.
 - [ ] **NNUE with alpha-beta search** *(in progress)*. A small network
   that is very fast on a CPU, so it may suit phones best. The trainer
-  exists (`train_nnue.py`, `doc/nnue/NNUE_Training.md`); the engine is
-  our own, in Rust (`dojo_engine/`): rules, evaluation and a basic search
-  are done. Still open: a stronger search, several CPU cores, and above all
-  matches at equal thinking time on the target phone.
+  exists (`train_nnue.py`, `doc/nnue/NNUE_Training.md`), and so does our own
+  engine in Rust (`dojo_engine/`). On a PC, with as many positions as each
+  can search in 10 seconds on a Nokia G50, it beat v3 21–3.
+  - [x] Rules, evaluation and a basic search (2026-12-30)
+  - [ ] Stronger search, one tested technique at a time: results in
+    `dojo_engine/README.md`, next steps in `doc/nnue/Search_Techniques.md`
+  - [ ] Main training run on 4 billion positions (`configs/nnue/kp256.yaml`).
+    The first network saw only 1 billion, twice.
+  - [ ] Use several CPU cores
+  - [ ] Match against v3 on the phone itself, at equal thinking time
 - [ ] **Transformer trunk** *(research idea)*. Replace the convolutional
   trunk with attention over board squares and hand pieces. Drops fit
   attention naturally, since a piece in hand can go almost anywhere.
