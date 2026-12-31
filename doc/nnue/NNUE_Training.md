@@ -203,6 +203,37 @@ Only the network is in the repository. The snapshots and `last.pt` stay in
 `tests/nnue/test_shipped_network.py` and `dojo_engine/tests/nnue.rs`: these
 tests notice a damaged file, and any difference between Python and Rust.
 
+### K-P or HalfKP?
+
+We also trained the larger type, with `configs/nnue/halfkp256.yaml` and the same
+4 billion positions. **HalfKP plays clearly better.** Both finished files,
+measured with `scripts/nnue/evaluate_network.py`:
+
+| Network | File size | Validation loss | Score loss |
+|---|---|---|---|
+| K-P (`nnue_kp256.bin`) | 0.9 MB | 0.02435 | 0.01870 |
+| **HalfKP** | 64 MB | **0.02316** | **0.01757** |
+
+(The losses of K-P differ a little from the table above, which shows the values
+during training: the file holds rounded numbers.)
+
+HalfKP against K-P in matches, with the same engine and equal time for both, on
+one core of a PC (2026-12-31):
+
+| Search profile | Per move | Games | Score of HalfKP | Elo (95% interval) |
+|---|---|---|---|---|
+| `dojo` | 60 ms | 304 | 61.2% | +79 (+37 to +123) |
+| `dojo` | 500 ms | 88 | 65.9% | +115 (+43 to +197) |
+| `yaneuraou` | 500 ms | 130 | 61.9% | +84 (+27 to +147) |
+
+- **More time does not shrink the advantage,** and a better search does not
+  replace the better network.
+- **On a phone it may be smaller.** HalfKP loses more speed there: with the
+  profile `dojo` on one core of a Nokia G50, it searched 350,000 positions per
+  second, and K-P about 405,000.
+- **The price is the size:** 64 MB more to download for an app. That is why only
+  K-P is in the repository.
+
 ## 5. Playing with the network
 
 **In `dojo_engine`:** set its option `EvalFile` to `nnue_kp256.bin`, or to the
