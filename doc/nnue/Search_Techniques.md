@@ -108,6 +108,43 @@ The matches at 60 ms per move agree quite well with Stockfish's order of size:
 The last three rows teach something: a technique's value depends on the others
 around it. A surprising single result deserves a second look.
 
+## Source 4: our games against ぴよ将棋 Lv40
+
+On 2026-12-31 `dojo_engine` played 20 games against the app ぴよ将棋 at its highest
+level (R2610 on our test phone), with as many positions as one core of a Nokia
+G50 searches in 10 seconds (4 million):
+
+| Network | Won | Lost |
+|---|---|---|
+| First K-P (1 billion positions, twice) | 4 | 6 |
+| `nnue_kp256.bin` (4 billion) | 3 | 7 |
+
+YaneuraOu with Suisho5's network then judged 18 of these games:
+
+- **We lose ground between moves 31 and 90.** In the opening and after move 120
+  both sides play equally well.
+- **20 moves were serious mistakes** (at least 10% less winning chance). With
+  Suisho5's network, our engine avoids 8 of them, with HalfKP 5, with five times
+  more search only 2. These positions were chosen *because* our engine went wrong
+  there, so this says little about the value of more search in general.
+- **No single technique is to blame.** We switched off each kind of pruning and
+  reduction, one at a time. None of the changes lowered the average loss in these
+  20 positions.
+
+The search as a whole is the weak part. With the *same* network (Suisho5's) and
+50,000 positions per move for YaneuraOu:
+
+| Positions for `dojo_engine` | Games | Our score |
+|---|---|---|
+| as many | 44 | 2% |
+| 4 times as many | 40 | 19% |
+
+So YaneuraOu gets far more out of every position it searches: even four times as
+many do not make up for it. Part of this gap may be smaller at 4 million
+positions. It still shows where the most strength is to be gained: in what we do
+not have yet, and in better numbers for what we have (#9), more than in removing
+something.
+
 ## Progress on the list
 
 2026-12-30:
