@@ -29,7 +29,8 @@
 //!
 //! YaneuraOu's division of the thinking time, and the vote between threads about
 //! the best move. Memories are not shared between threads. The search for a mate
-//! in one is missing too.
+//! in one is missing too: it gained nothing that we could prove, see
+//! `doc/nnue/Search_Techniques.md`.
 //!
 //! The numbers belong to scores in which a pawn is worth 90, like ours.
 

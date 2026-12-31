@@ -187,6 +187,13 @@ Therefore we took over all of it at once, as the second search profile
 `yaneuraou` (see `dojo_engine/README.md`). With 1 million positions it looks 20
 moves deep in our test position, YaneuraOu 21, and our own profile 14.
 
+**Mate in one is left out of `yaneuraou` too.** YaneuraOu asks for it before it
+searches a new position. We built such a check for mates from a square next to
+the king or by a knight. It was correct, but cost about 10% of the speed. With
+0.2 seconds per move, it scored 51.7% in 1,000 games against the version without
+it, +12 (-9 to +34): no proven gain. It may still help with longer times or if it
+becomes cheaper.
+
 ## Progress on the list
 
 2026-12-30:
