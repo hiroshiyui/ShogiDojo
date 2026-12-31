@@ -65,6 +65,45 @@ fn claimed_mates_are_real() {
     assert!(wins >= 5 && losses >= 1, "{wins} wins, {losses} losses");
 }
 
+/// Several cores must keep to the same rules and limits as one.
+#[test]
+fn several_cores_search_together() {
+    let network = network();
+    let mate: Position = "4k4/9/4P4/9/9/9/9/9/4K4 b G 1".parse().unwrap();
+    let start = Position::start();
+    for threads in [2, 4] {
+        let (_, report) = think(&network, &mate, Limits { threads, ..depth(3) });
+        assert_eq!(report.score, MATE - 1);
+        assert_eq!(report.line[0].to_string(), "G*5b");
+
+        let limit = 200_000;
+        let limits = Limits { nodes: Some(limit), threads, ..Limits::default() };
+        let (decision, report) = think(&network, &start, limits);
+        assert!(matches!(decision, Decision::Play(mv) if legal_moves(&start).contains(&mv)));
+        // The cores compare their numbers only now and then.
+        assert!((limit..limit + 50_000).contains(&report.nodes), "{} positions", report.nodes);
+
+        let budget = Budget::fixed(Duration::from_millis(100));
+        let begin = Instant::now();
+        think(&network, &start, Limits { time: Some(budget), threads, ..Limits::default() });
+        assert!(begin.elapsed() < Duration::from_millis(1000), "the helpers did not stop");
+    }
+}
+
+/// One core must always give the same answer, or tests could not compare
+/// searches.
+#[test]
+fn one_core_repeats_its_answer() {
+    let network = network();
+    let limits = Limits { nodes: Some(30_000), ..Limits::default() };
+    let answers = [0, 1, 1].map(|threads| {
+        let (_, report) = think(&network, &Position::start(), Limits { threads, ..limits });
+        (report.line, report.score, report.nodes)
+    });
+    assert_eq!(answers[0], answers[1]);
+    assert_eq!(answers[1], answers[2]);
+}
+
 #[test]
 fn resigns_only_when_mated() {
     let mated: Position = "4k4/4G4/4P4/9/9/9/9/9/4K4 w - 1".parse().unwrap();

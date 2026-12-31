@@ -26,6 +26,12 @@
 //! `node`, `far_ahead` and `reduction`. Such a technique stays only if it wins a match
 //! (`src/bin/dojo_match.rs`).
 //!
+//! **Several CPU cores.** Every core searches the same position. They do not
+//! divide the work, but share the table of known positions: what one has found
+//! out saves the others time, and gives them better moves to try first. Small
+//! differences in timing are enough to make them look at different lines. This
+//! is called "Lazy SMP": much simpler than dividing the work, and strong.
+//!
 //! The other modules: [`table`] remembers positions, [`ordering`] sorts the
 //! moves, [`time`] divides the thinking time.
 
@@ -39,7 +45,7 @@ use crate::position::Position;
 use crate::rules::{Repetition, can_declare_win, repeats};
 use crate::types::Move;
 use ordering::{History, Picker, exchange_gains, is_noisy};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use table::{Bound, Entry, Table};
 use time::Budget;
@@ -62,8 +68,11 @@ const INFINITE: i32 = 32_000;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Limits {
     pub depth: Option<i32>,
+    /// For all cores together.
     pub nodes: Option<u64>,
     pub time: Option<Budget>,
+    /// CPU cores to use; 0 means 1.
+    pub threads: usize,
 }
 
 /// What the search has found so far.
@@ -72,7 +81,7 @@ pub struct Report {
     pub depth: i32,
     /// For the side to move; about 100 is a pawn. See [`MATE`].
     pub score: i32,
-    /// Number of positions searched.
+    /// Number of positions searched, by all cores together.
     pub nodes: u64,
     pub time: Duration,
     /// The best play for both sides; starts with the best move.
@@ -107,7 +116,33 @@ pub fn search(
         return (Decision::Resign, Report { score: -MATE, ..nothing });
     }
     table.start_search();
-    let mut searcher = Searcher::new(position, network, table, limits, stop);
+    let finished = AtomicBool::new(false);
+    let helper_nodes = AtomicU64::new(0);
+    // A "scope" waits for its threads, so they may borrow our variables.
+    let best = std::thread::scope(|scope| {
+        for number in 1..limits.threads {
+            let (finished, helper_nodes) = (&finished, &helper_nodes);
+            scope.spawn(move || {
+                let mut searcher =
+                    Searcher::new(position, network, table, Limits::default(), finished);
+                searcher.team = Team::Helper(helper_nodes);
+                searcher.help(number);
+            });
+        }
+        let mut searcher = Searcher::new(position, network, table, limits, stop);
+        searcher.team = Team::Leader(&helper_nodes);
+        let best = lead(&mut searcher, &moves, report);
+        finished.store(true, Relaxed);
+        best
+    });
+    (Decision::Play(best.line[0]), best)
+}
+
+/// The search of the first core. It alone decides when to stop, and its result
+/// is the answer.
+fn lead(searcher: &mut Searcher, moves: &[Move], report: &mut dyn FnMut(&Report)) -> Report {
+    let limits = searcher.limits;
+    let nothing = Report { depth: 0, score: 0, nodes: 0, time: Duration::ZERO, line: Vec::new() };
     // If time runs out at once, any legal move is better than none.
     let mut best = Report { line: vec![moves[0]], ..nothing };
     let last_depth = limits.depth.unwrap_or(MAX_PLY as i32 - 1).clamp(1, MAX_PLY as i32 - 1);
@@ -119,7 +154,7 @@ pub fn search(
         best = Report {
             depth,
             score,
-            nodes: searcher.nodes,
+            nodes: searcher.all_nodes(),
             time: searcher.start.elapsed(),
             line: searcher.lines[0].clone(),
         };
@@ -137,10 +172,23 @@ pub fn search(
             }
         }
     }
-    best.nodes = searcher.nodes;
+    best.nodes = searcher.all_nodes();
     best.time = searcher.start.elapsed();
-    (Decision::Play(best.line[0]), best)
+    best
 }
+
+/// What a core does with the number of positions it has searched.
+#[derive(Clone, Copy)]
+enum Team<'a> {
+    Alone,
+    /// Adds the positions of the helpers to its own.
+    Leader(&'a AtomicU64),
+    /// Reports its positions to the leader.
+    Helper(&'a AtomicU64),
+}
+
+/// Positions between two looks at the clock and at the other cores.
+const CHECK_EVERY: u64 = 1024;
 
 struct Searcher<'a> {
     position: Position,
@@ -155,7 +203,11 @@ struct Searcher<'a> {
     root_depth: i32,
     /// The evaluation at each distance from the root; `-INFINITE` when in check.
     evaluations: Vec<i32>,
+    /// Positions searched by this core.
     nodes: u64,
+    /// Positions searched by the helpers, when we last looked.
+    helper_nodes: u64,
+    team: Team<'a>,
     start: Instant,
     limits: Limits,
     stop: &'a AtomicBool,
@@ -183,12 +235,30 @@ impl<'a> Searcher<'a> {
             root_depth: 0,
             evaluations: vec![-INFINITE; MAX_PLY + 2],
             nodes: 0,
+            helper_nodes: 0,
+            team: Team::Alone,
             start: Instant::now(),
             limits,
             stop,
             stopped: false,
             selective: true,
         }
+    }
+
+    /// Fill the shared table until the leader has finished. Every second helper
+    /// starts one move deeper, so that they do not all do the same at first.
+    fn help(&mut self, number: usize) {
+        let mut score = 0;
+        for depth in 1 + (number % 2) as i32..MAX_PLY as i32 {
+            score = self.root(score, depth);
+            if self.stopped {
+                break;
+            }
+        }
+    }
+
+    fn all_nodes(&self) -> u64 {
+        self.nodes + self.helper_nodes
     }
 
     /// Search from the root. The score is usually close to that of the previous
@@ -235,10 +305,15 @@ impl<'a> Searcher<'a> {
     /// Count a position, and check now and then whether to stop.
     fn count_node(&mut self) {
         self.nodes += 1;
-        if self.limits.nodes.is_some_and(|limit| self.nodes >= limit) {
+        if self.limits.nodes.is_some_and(|limit| self.all_nodes() >= limit) {
             self.stopped = true;
         }
-        if self.nodes.is_multiple_of(1024) {
+        if self.nodes.is_multiple_of(CHECK_EVERY) {
+            match self.team {
+                Team::Alone => {}
+                Team::Leader(nodes) => self.helper_nodes = nodes.load(Relaxed),
+                Team::Helper(nodes) => _ = nodes.fetch_add(CHECK_EVERY, Relaxed),
+            }
             let late = self.limits.time.is_some_and(|b| self.start.elapsed() >= b.hard);
             if late || self.stop.load(Relaxed) {
                 self.stopped = true;

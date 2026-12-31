@@ -76,6 +76,10 @@ Results so far, at 60 ms per move with a K-P network (2026-12-30):
 | Singular extensions with multi-cut | 148 | 60.8% | +76 (+28 to +128) |
 | Noticing whether the position is improving | 120 | 66.7% | +120 (+54 to +196) |
 
+**Several cores:** with 4 cores, it beat itself with 1 core by 76.0% in 50 games,
+Elo +200 (+106 to +334), at 100 ms per move on a PC (2026-12-31). The number of
+positions per second was 2.8 times as high.
+
 Tried and left out:
 
 | Technique | Games | Score | Elo (95% interval) |
@@ -118,6 +122,7 @@ cargo build --release --bin dojo_usi      # target/release/dojo_usi
 | Option | Default | Meaning |
 |---|---|---|
 | `EvalFile` | `nn.bin` | The network |
+| `Threads` | 1 | CPU cores to use |
 | `USI_Hash` | 64 | Size of the table of known positions, in MB |
 | `FV_SCALE` | 16 | Divides the scores: 16 for our networks, 24 for Suisho5's |
 | `NetworkDelay` | 100 | Milliseconds of each move kept back for delays |

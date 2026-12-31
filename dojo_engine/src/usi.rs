@@ -24,6 +24,7 @@ pub struct Engine<W: Write + Send + 'static> {
     eval_file: PathBuf,
     fv_scale: i32,
     hash_megabytes: usize,
+    threads: usize,
     /// Time kept back for delays between the app and the engine.
     margin: Duration,
     /// Loaded at `isready`, which is when an app expects to wait.
@@ -40,6 +41,7 @@ impl<W: Write + Send + 'static> Engine<W> {
             eval_file: "nn.bin".into(),
             fv_scale: crate::nnue::network::FV_SCALE,
             hash_megabytes: 64,
+            threads: 1,
             margin: Duration::from_millis(100),
             ready: None,
             stop: Arc::new(AtomicBool::new(false)),
@@ -72,6 +74,7 @@ impl<W: Write + Send + 'static> Engine<W> {
                 self.say(concat!("id name dojo_engine ", env!("CARGO_PKG_VERSION")));
                 self.say("id author Shogi Dojo");
                 self.say("option name USI_Hash type spin default 64 min 1 max 4096");
+                self.say("option name Threads type spin default 1 min 1 max 64");
                 self.say("option name EvalFile type filename default nn.bin");
                 self.say("option name FV_SCALE type spin default 16 min 1 max 128");
                 self.say("option name NetworkDelay type spin default 100 min 0 max 10000");
@@ -115,6 +118,10 @@ impl<W: Write + Send + 'static> Engine<W> {
         };
         match name.trim() {
             "USI_Hash" => self.hash_megabytes = number(1, 4096)?,
+            "Threads" => {
+                self.threads = number(1, 64)?;
+                return Ok(()); // takes effect with the next search
+            }
             "EvalFile" => self.eval_file = value.trim().into(),
             "FV_SCALE" => self.fv_scale = number(1, 128)? as i32,
             "NetworkDelay" => self.margin = Duration::from_millis(number(0, 10_000)? as u64),
@@ -148,7 +155,8 @@ impl<W: Write + Send + 'static> Engine<W> {
 
     fn go(&mut self, text: &str) -> Result<(), String> {
         self.stop_thinking();
-        let (limits, wait) = parse_go(text, self.position.side_to_move(), self.margin)?;
+        let (mut limits, wait) = parse_go(text, self.position.side_to_move(), self.margin)?;
+        limits.threads = self.threads;
         self.load()?;
         let (network, table) = self.ready.clone().expect("just loaded");
         let position = self.position.clone();
@@ -259,6 +267,18 @@ mod tests {
 
     fn go(text: &str, us: Color) -> (Limits, bool) {
         parse_go(text, us, Duration::from_millis(100)).unwrap()
+    }
+
+    #[test]
+    fn takes_the_number_of_cores() {
+        let mut engine = Engine::new(Vec::new());
+        assert_eq!(engine.threads, 1);
+        engine.handle("setoption name Threads value 4").unwrap();
+        assert_eq!(engine.threads, 4);
+        for wrong in ["0", "65", "many"] {
+            assert!(engine.handle(&format!("setoption name Threads value {wrong}")).is_err());
+        }
+        assert_eq!(engine.threads, 4);
     }
 
     #[test]
