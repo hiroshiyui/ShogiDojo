@@ -145,6 +145,28 @@ positions. It still shows where the most strength is to be gained: in what we do
 not have yet, and in better numbers for what we have (#9), more than in removing
 something.
 
+### The same opponent with the profile `yaneuraou`
+
+Later that day, after reading YaneuraOu's code (next section), the new search played
+ten more games against Lv40. **It won all ten, each by checkmate.**
+
+| Search | Positions per move | Won | Lost |
+|---|---|---|---|
+| `dojo`, one core for 10 seconds | 4 million | 3 | 7 |
+| **`yaneuraou`, two cores for 14.5 seconds** | 9.1 million | **10** | **0** |
+
+Both rows use the same network, `nnue_kp256.bin`. The second search also had more
+positions, so the search alone does not explain the whole difference. But in a direct
+match with equal time, `yaneuraou` scored 98% against `dojo`.
+
+- **Equal thinking time:** by its own clock, Lv40 used 14.6 seconds per move on average
+  (534 moves), and 14.5 seconds are what a Nokia G50 needs for our 9.1
+  million positions.
+- **The app ran on the phone, and our engine on a PC,** limited to that number of
+  positions.
+- **How sure is this?** With ten wins in ten games, the true score is very likely
+  above 74% (95% confidence). It says nothing about stronger opponents.
+
 ## Source 5: YaneuraOu's code, compared with ours
 
 On 2026-12-31 we read YaneuraOu's search (v9.40) line by line and compared it with

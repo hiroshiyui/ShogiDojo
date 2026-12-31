@@ -58,6 +58,10 @@ Bonanza" below).
   - [x] A second search profile that imitates YaneuraOu (2026-12-31), to compare
     with our own and learn from: with equal positions it scores 45% against
     the original
+  - [x] As strong as ぴよ将棋 Lv40 (2026-12-31): the profile `yaneuraou` with
+    `nnue_kp256.bin` won 10–0, on a PC with as many positions as a Nokia G50
+    searches in the same time, see `doc/nnue/Search_Techniques.md`
+  - [ ] Use the engine in an app: start with `doc/nnue/Deployment.md`
   - [x] Main training run on 4 billion positions (2026-12-31): the network is
     `nnue_kp256.bin`, results in `doc/nnue/NNUE_Training.md`
   - [x] Use several CPU cores (2026-12-31): +200 Elo with 4 cores on a PC;
