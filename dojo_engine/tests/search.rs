@@ -6,6 +6,7 @@ mod common;
 use dojo_engine::nnue::Network;
 use dojo_engine::nnue::features::FeatureSet;
 use dojo_engine::rules::can_declare_win;
+use dojo_engine::search::policy::Policy;
 use dojo_engine::search::table::Table;
 use dojo_engine::search::time::Budget;
 use dojo_engine::search::{Decision, Limits, MATE, MATE_LIMIT, Profile, Report, search};
@@ -119,6 +120,28 @@ fn one_core_repeats_its_answer() {
         assert_eq!(answers[0], answers[1]);
         assert_eq!(answers[1], answers[2]);
     }
+}
+
+/// Every number of the policy, at both ends of its range: the search must still
+/// give a legal move. And each search must really use the policy.
+#[test]
+fn works_with_every_policy() {
+    let network = network();
+    let start = Position::start();
+    let legal = legal_moves(&start);
+    for &(name, _, low, high) in Policy::ALL {
+        for value in [low, high] {
+            let policy = format!("{name}={value}").parse().unwrap();
+            let limits = Limits { nodes: Some(3_000), policy, ..Limits::default() };
+            let (decision, _) = think(&network, &start, limits);
+            let Decision::Play(mv) = decision else { panic!("{name}={value}: {decision:?}") };
+            assert!(legal.contains(&mv), "{name}={value}");
+        }
+    }
+    // Without skipping moves, the same depth takes more positions.
+    let policy = Policy { skip_max_depth: 0, ..Policy::default() };
+    let count = |policy| think(&network, &start, Limits { policy, ..depth(5) }).1.nodes;
+    assert!(count(policy) > count(Policy::default()));
 }
 
 #[test]

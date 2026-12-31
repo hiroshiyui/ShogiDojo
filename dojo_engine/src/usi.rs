@@ -7,6 +7,7 @@
 
 use crate::nnue::Network;
 use crate::position::Position;
+use crate::search::policy::Policy;
 use crate::search::table::Table;
 use crate::search::time::{Budget, Clock};
 use crate::search::{Decision, Limits, MATE, MATE_LIMIT, Profile, Report, search};
@@ -26,6 +27,8 @@ pub struct Engine<W: Write + Send + 'static> {
     hash_megabytes: usize,
     threads: usize,
     profile: Profile,
+    /// The numbers of the profile `dojo`, for experiments.
+    policy: Policy,
     /// Time kept back for delays between the app and the engine.
     margin: Duration,
     /// Loaded at `isready`, which is when an app expects to wait.
@@ -44,6 +47,7 @@ impl<W: Write + Send + 'static> Engine<W> {
             hash_megabytes: 64,
             threads: 1,
             profile: Profile::default(),
+            policy: Policy::default(),
             margin: Duration::from_millis(100),
             ready: None,
             stop: Arc::new(AtomicBool::new(false)),
@@ -78,6 +82,7 @@ impl<W: Write + Send + 'static> Engine<W> {
                 self.say("option name USI_Hash type spin default 64 min 1 max 4096");
                 self.say("option name Threads type spin default 1 min 1 max 64");
                 self.say("option name Profile type combo default dojo var dojo var yaneuraou");
+                self.say("option name Policy type string default <empty>");
                 self.say("option name EvalFile type filename default nn.bin");
                 self.say("option name FV_SCALE type spin default 16 min 1 max 128");
                 self.say("option name NetworkDelay type spin default 100 min 0 max 10000");
@@ -132,6 +137,9 @@ impl<W: Write + Send + 'static> Engine<W> {
                     _ => return Err("Profile must be dojo or yaneuraou".into()),
                 };
             }
+            // Apps send "<empty>" for a text without content.
+            "Policy" if value.trim() == "<empty>" => self.policy = Policy::default(),
+            "Policy" => self.policy = value.parse()?,
             "EvalFile" => self.eval_file = value.trim().into(),
             "FV_SCALE" => self.fv_scale = number(1, 128)? as i32,
             "NetworkDelay" => self.margin = Duration::from_millis(number(0, 10_000)? as u64),
@@ -168,6 +176,7 @@ impl<W: Write + Send + 'static> Engine<W> {
         let (mut limits, wait) = parse_go(text, self.position.side_to_move(), self.margin)?;
         limits.threads = self.threads;
         limits.profile = self.profile;
+        limits.policy = self.policy;
         self.load()?;
         let (network, table) = self.ready.clone().expect("just loaded");
         let position = self.position.clone();
@@ -290,6 +299,17 @@ mod tests {
             assert!(engine.handle(&format!("setoption name Threads value {wrong}")).is_err());
         }
         assert_eq!(engine.threads, 4);
+    }
+
+    #[test]
+    fn takes_the_policy() {
+        let mut engine = Engine::new(Vec::new());
+        engine.handle("setoption name Policy value window=25,late_after=4").unwrap();
+        assert_eq!(engine.policy, Policy { window: 25, late_after: 4, ..Policy::default() });
+        assert!(engine.handle("setoption name Policy value windw=25").is_err());
+        // An app sends this if the user has not changed the option.
+        engine.handle("setoption name Policy value <empty>").unwrap();
+        assert_eq!(engine.policy, Policy::default());
     }
 
     #[test]

@@ -169,6 +169,20 @@ cargo run --release --bin dojo_match -- \
     --option EvalFile=/path/to/nn.bin --jobs 4
 ```
 
+To try another *number*, you need no second program. All numbers of the profile
+`dojo` are in [`src/search/policy.rs`](src/search/policy.rs), each with its
+meaning and range, and the option `Policy` changes them by name:
+
+```bash
+cargo run --release --bin dojo_match -- \
+    --new target/release/dojo_usi --old target/release/dojo_usi \
+    --new-option Policy=futility_per_move=150,late_moves_base=6 \
+    --option EvalFile=/path/to/nn.bin --jobs 4
+```
+
+If the new number wins, make it the default in `policy.rs`. A mistyped name stops
+the match with an error.
+
 The openings are 1,000 balanced positions from Floodgate games
 (`tools/openings.txt`, written by `tools/make_openings.py`). The match ends when
 the result is clear.
@@ -185,6 +199,7 @@ cargo build --release --bin dojo_usi      # target/release/dojo_usi
 |---|---|---|
 | `EvalFile` | `nn.bin` | The network |
 | `Profile` | `dojo` | The search: `dojo` or `yaneuraou` |
+| `Policy` | (empty) | Other numbers for the profile `dojo`, such as `window=25,late_after=4` |
 | `Threads` | 1 | CPU cores to use |
 | `USI_Hash` | 64 | Size of the table of known positions, in MB |
 | `FV_SCALE` | 16 | Divides the scores: 16 for our networks, 24 for Suisho5's |

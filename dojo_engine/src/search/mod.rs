@@ -35,10 +35,12 @@
 //! **Two profiles.** All this describes our own search, [`Profile::Dojo`]. There
 //! is a second one that imitates the engine YaneuraOu, see [`yaneuraou`].
 //!
-//! The other modules: [`table`] remembers positions, [`ordering`] sorts the
-//! moves, [`time`] divides the thinking time.
+//! The other modules: [`policy`] holds the numbers of our own search, [`table`]
+//! remembers positions, [`ordering`] sorts the moves, [`time`] divides the
+//! thinking time.
 
 pub mod ordering;
+pub mod policy;
 pub mod table;
 pub mod time;
 pub mod yaneuraou;
@@ -49,6 +51,7 @@ use crate::position::Position;
 use crate::rules::{Repetition, can_declare_win, repeats};
 use crate::types::Move;
 use ordering::{History, Picker, exchange_gains, is_noisy};
+use policy::Policy;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use table::{Bound, Entry, NO_EVALUATION, Table};
@@ -89,6 +92,8 @@ pub struct Limits {
     /// CPU cores to use; 0 means 1.
     pub threads: usize,
     pub profile: Profile,
+    /// The numbers of the profile `dojo`; the other one ignores them.
+    pub policy: Policy,
 }
 
 /// What the search has found so far.
@@ -139,8 +144,8 @@ pub fn search(
         for number in 1..limits.threads {
             let (finished, helper_nodes) = (&finished, &helper_nodes);
             scope.spawn(move || {
-                let mut searcher =
-                    Searcher::new(position, network, table, Limits::default(), finished);
+                let limits = limits_of_helper(limits);
+                let mut searcher = Searcher::new(position, network, table, limits, finished);
                 searcher.team = Team::Helper(helper_nodes);
                 let mut style = searcher.styled(limits.profile, number);
                 help(&mut *style, number);
@@ -156,6 +161,11 @@ pub fn search(
         best
     });
     (Decision::Play(best.line[0]), best)
+}
+
+/// Only the leader decides when to stop, but all must search alike.
+fn limits_of_helper(limits: Limits) -> Limits {
+    Limits { profile: limits.profile, policy: limits.policy, ..Limits::default() }
 }
 
 /// What a search profile must be able to do.
@@ -265,6 +275,8 @@ struct Searcher<'a> {
     team: Team<'a>,
     start: Instant,
     limits: Limits,
+    /// The numbers of our own search.
+    policy: Policy,
     stop: &'a AtomicBool,
     stopped: bool,
     /// Skip what is probably useless. Tests switch this off, to compare with a
@@ -284,7 +296,7 @@ impl<'a> Searcher<'a> {
             position: position.clone(),
             evaluator: Evaluator::new(network),
             table,
-            history: History::new(MAX_PLY + 1),
+            history: History::new(MAX_PLY + 1, limits.policy),
             lines: vec![Vec::new(); MAX_PLY + 2],
             excluded: vec![Move::NONE; MAX_PLY + 2],
             root_depth: 0,
@@ -294,6 +306,7 @@ impl<'a> Searcher<'a> {
             team: Team::Alone,
             start: Instant::now(),
             limits,
+            policy: limits.policy,
             stop,
             stopped: false,
             selective: true,
@@ -446,9 +459,10 @@ impl<'a> Searcher<'a> {
         if self.selective
             && complete
             && !root
-            && depth >= 6
+            && depth >= self.policy.single_min_depth
             && (ply as i32) < 2 * self.root_depth
-            && let Some(goal) = known.and_then(|entry| singular_goal(entry, depth, ply))
+            && let Some(goal) =
+                known.and_then(|entry| singular_goal(&self.policy, entry, depth, ply))
         {
             let others = self.score_of_others(first, goal, depth, ply);
             if self.stopped {
@@ -477,11 +491,14 @@ impl<'a> Searcher<'a> {
             // that they will not help ("futility pruning"), or if many moves
             // have already failed ("late move pruning"). But never while we are
             // being mated: then every move must be tried.
-            if guess && quiet && depth <= 6 && best > -MATE_LIMIT {
-                let late = number as i32 > 4 + 2 * depth * depth;
-                if late || is_hopeless(evaluation, depth, alpha) {
-                    continue;
-                }
+            if guess
+                && quiet
+                && depth <= self.policy.skip_max_depth
+                && best > -MATE_LIMIT
+                && (is_late(&self.policy, depth, number)
+                    || is_hopeless(&self.policy, evaluation, depth, alpha))
+            {
+                continue;
             }
             // Must be read before the move is played.
             let past = if quiet { self.history.score(&self.position, mv) } else { 0 };
@@ -498,8 +515,10 @@ impl<'a> Searcher<'a> {
                 // reductions"). How well a move did elsewhere decides how much
                 // less.
                 let checks = in_check || self.position.in_check();
-                let less = if self.selective && quiet && !checks && depth >= 3 && number >= 3 {
-                    reduction(depth, number, past, improving)
+                let late =
+                    depth >= self.policy.late_min_depth && number as i32 >= self.policy.late_after;
+                let less = if self.selective && quiet && !checks && late {
+                    reduction(&self.policy, depth, number, past, improving)
                 } else {
                     0
                 };
@@ -588,19 +607,27 @@ impl<'a> Searcher<'a> {
         depth: i32,
         ply: usize,
     ) -> Option<i32> {
+        let policy = &self.policy;
         // Ahead by about a pawn for every move left to search: the opponent
         // will hardly catch up ("reverse futility pruning"). If our position is
         // improving, one pawn less is enough.
-        if depth <= 6 && evaluation - 100 * (depth - improving as i32) >= beta {
+        let moves_left = depth - if improving { policy.ahead_improving } else { 0 };
+        if depth <= policy.ahead_max_depth
+            && evaluation - policy.ahead_per_move * moves_left >= beta
+        {
             return Some(evaluation);
         }
         // Let the opponent move twice in a row. If we are still ahead after a
         // shallower search, a real move would be even better ("null move
         // pruning"). Two passes in a row would prove nothing.
-        if depth >= 2 && evaluation >= beta && self.position.last_move() != Move::NONE {
+        if depth >= policy.pass_min_depth
+            && evaluation >= beta
+            && self.position.last_move() != Move::NONE
+        {
+            let left = depth - policy.pass_reduction - depth / policy.pass_depth_divisor;
             self.evaluator.pass();
             self.position.pass();
-            let score = -self.node(-beta, -beta + 1, depth - 3 - depth / 4, ply + 1);
+            let score = -self.node(-beta, -beta + 1, left, ply + 1);
             self.undo();
             if !self.stopped && score >= beta {
                 // A mate found after passing is not a real mate.
@@ -653,7 +680,8 @@ impl<'a> Searcher<'a> {
         let mut best_move = Move::NONE;
         for mv in picker {
             // A capture that loses material hardly ever helps.
-            if self.selective && !in_check && !exchange_gains(&self.position, mv, 0) {
+            let least = self.policy.capture_min_gain;
+            if self.selective && !in_check && !exchange_gains(&self.position, mv, least) {
                 continue;
             }
             self.play(mv);
@@ -698,15 +726,15 @@ impl<'a> Style<'a> for Searcher<'a> {
     /// windows").
     fn root(&mut self, previous: i32, depth: i32) -> i32 {
         self.root_depth = depth;
-        if depth < 5 {
+        if depth < self.policy.window_min_depth {
             return self.node(-INFINITE, INFINITE, depth, 0);
         }
-        let mut width = 40;
+        let mut width = self.policy.window;
         let mut alpha = (previous - width).max(-INFINITE);
         let mut beta = (previous + width).min(INFINITE);
         loop {
             let score = self.node(alpha, beta, depth, 0);
-            width *= 3;
+            width *= self.policy.window_growth;
             if self.stopped {
                 return score;
             } else if score <= alpha && alpha > -INFINITE {
@@ -735,11 +763,12 @@ fn decisive_score(entry: Entry, alpha: i32, beta: i32, ply: usize) -> Option<i32
 
 /// The score that no other move may reach if the move in this entry is to count
 /// as much better than the rest. `None` if we know too little about the move.
-fn singular_goal(entry: Entry, depth: i32, ply: usize) -> Option<i32> {
+fn singular_goal(policy: &Policy, entry: Entry, depth: i32, ply: usize) -> Option<i32> {
     let score = score_from_table(entry.score, ply);
     // An upper bound means that no move was good, so there is no best one.
-    let reliable = entry.depth >= depth - 3 && entry.bound != Bound::Upper;
-    (entry.mv != Move::NONE && reliable && score.abs() < MATE_LIMIT).then_some(score - 4 * depth)
+    let reliable = entry.depth >= depth - policy.single_known_depth && entry.bound != Bound::Upper;
+    (entry.mv != Move::NONE && reliable && score.abs() < MATE_LIMIT)
+        .then_some(score - policy.single_margin * depth)
 }
 
 /// Compare with our last turn, two moves ago. In check there is no evaluation,
@@ -749,22 +778,30 @@ fn is_improving(before: i32, now: i32) -> bool {
 }
 
 /// Are we so far behind that a quiet move will not help? The more moves are left
-/// to search, the more can still change. Skipping less often than at first (180
-/// per move instead of 120) made the engine stronger.
-fn is_hopeless(evaluation: i32, depth: i32, alpha: i32) -> bool {
-    evaluation + 100 + 180 * depth <= alpha
+/// to search, the more can still change.
+fn is_hopeless(policy: &Policy, evaluation: i32, depth: i32, alpha: i32) -> bool {
+    evaluation + policy.futility_base + policy.futility_per_move * depth <= alpha
+}
+
+/// Have so many moves failed that the next ones will probably fail too?
+/// `number` is 0 for the first move.
+fn is_late(policy: &Policy, depth: i32, number: usize) -> bool {
+    number as i32 > policy.late_moves_base + policy.late_moves_per_depth * depth * depth
 }
 
 /// How much less deeply to search the move with this number (0 is the first).
 ///
 /// `past` is the move's history score: moves that were good in other positions
-/// are searched up to 2 deeper, moves that were bad up to 2 less deeply. If our
-/// position is not `improving`, all late moves are searched 1 less deeply.
-fn reduction(depth: i32, number: usize, past: i32, improving: bool) -> i32 {
-    let reduction = (depth as f32).ln() * (number as f32).ln() / 2.0 + 0.5;
-    let change = (past / 3000).clamp(-2, 2);
+/// are searched deeper, moves that were bad less deeply. If our position is not
+/// `improving`, all late moves are searched less deeply.
+fn reduction(policy: &Policy, depth: i32, number: usize, past: i32, improving: bool) -> i32 {
+    let [base, growth] = [policy.late_base, policy.late_growth].map(|n| n as f32 / 100.0);
+    let reduction = (depth as f32).ln() * (number as f32).ln() * growth + base;
+    let most = policy.late_history_max;
+    let change = (past / policy.late_history).clamp(-most, most);
     let less = (reduction as i32 - change).clamp(0, depth - 2);
-    (less + !improving as i32).min(depth - 2)
+    let more = if improving { 0 } else { policy.late_not_improving };
+    (less + more).min(depth - 2)
 }
 
 // "Mate in 5 from the root" depends on where the position was found. The table
@@ -804,40 +841,56 @@ mod tests {
 
     #[test]
     fn history_changes_the_reduction() {
-        let neutral = reduction(10, 20, 0, true);
+        let policy = Policy::default();
+        let neutral = reduction(&policy, 10, 20, 0, true);
         assert!(neutral > 2);
-        assert_eq!(reduction(10, 20, 2999, true), neutral);
-        assert_eq!(reduction(10, 20, 3000, true), neutral - 1);
-        assert_eq!(reduction(10, 20, -3000, true), neutral + 1);
+        assert_eq!(reduction(&policy, 10, 20, 2999, true), neutral);
+        assert_eq!(reduction(&policy, 10, 20, 3000, true), neutral - 1);
+        assert_eq!(reduction(&policy, 10, 20, -3000, true), neutral + 1);
         // Never by more than 2.
-        assert_eq!(reduction(10, 20, 16_000, true), neutral - 2);
-        assert_eq!(reduction(10, 20, -16_000, true), neutral + 2);
+        assert_eq!(reduction(&policy, 10, 20, 16_000, true), neutral - 2);
+        assert_eq!(reduction(&policy, 10, 20, -16_000, true), neutral + 2);
         // Never deeper than normal, and at least one move remains to be searched.
         for depth in 3..40 {
             for number in 3..100 {
                 for past in [-16_000, 0, 16_000] {
-                    assert!((0..=depth - 2).contains(&reduction(depth, number, past, true)));
+                    assert!(
+                        (0..=depth - 2).contains(&reduction(&policy, depth, number, past, true))
+                    );
                 }
             }
         }
     }
 
     #[test]
+    fn helpers_use_the_same_policy() {
+        let policy = Policy { window: 25, ..Policy::default() };
+        let limits = limits_of_helper(Limits { nodes: Some(1), policy, ..Limits::default() });
+        assert_eq!((limits.nodes, limits.policy), (None, policy));
+    }
+
+    #[test]
     fn gives_up_only_when_far_behind() {
-        assert!(is_hopeless(-280, 1, 0));
-        assert!(!is_hopeless(-279, 1, 0));
-        assert!(!is_hopeless(-280, 2, 0)); // one more move to catch up
-        assert!(is_hopeless(100, 1, 380)); // what counts is the difference
+        let policy = Policy::default();
+        assert!(is_hopeless(&policy, -280, 1, 0));
+        assert!(!is_hopeless(&policy, -279, 1, 0));
+        assert!(!is_hopeless(&policy, -280, 2, 0)); // one more move to catch up
+        assert!(is_hopeless(&policy, 100, 1, 380)); // what counts is the difference
+        // The policy decides how far is "far".
+        let patient = Policy { futility_per_move: 181, ..policy };
+        assert!(!is_hopeless(&patient, -280, 1, 0));
+        assert!(is_late(&policy, 1, 7) && !is_late(&policy, 1, 6) && !is_late(&policy, 2, 7));
     }
 
     #[test]
     fn improving_positions_are_searched_deeper() {
+        let policy = Policy::default();
         assert!(is_improving(50, 80));
         assert!(!is_improving(80, 80));
         assert!(!is_improving(80, -INFINITE)); // in check now
         assert!(!is_improving(-INFINITE, 80)); // in check before
-        assert_eq!(reduction(10, 20, 0, false), reduction(10, 20, 0, true) + 1);
-        assert_eq!(reduction(3, 90, 0, false), 1); // still searches one move
+        assert_eq!(reduction(&policy, 10, 20, 0, false), reduction(&policy, 10, 20, 0, true) + 1);
+        assert_eq!(reduction(&policy, 3, 90, 0, false), 1); // still searches one move
     }
 
     #[test]
@@ -897,6 +950,7 @@ mod tests {
 
     #[test]
     fn singular_goals() {
+        let policy = Policy::default();
         let mv = Position::start().parse_move("7g7f").unwrap();
         let entry = Entry {
             mv,
@@ -906,11 +960,11 @@ mod tests {
             main_line: false,
             evaluation: 0,
         };
-        assert_eq!(singular_goal(entry, 10, 1), Some(60));
-        assert_eq!(singular_goal(entry, 11, 1), None); // not searched deeply enough
-        assert_eq!(singular_goal(Entry { bound: Bound::Upper, ..entry }, 10, 1), None);
-        assert_eq!(singular_goal(Entry { mv: Move::NONE, ..entry }, 10, 1), None);
-        assert_eq!(singular_goal(Entry { score: MATE - 5, ..entry }, 10, 1), None);
+        assert_eq!(singular_goal(&policy, entry, 10, 1), Some(60));
+        assert_eq!(singular_goal(&policy, entry, 11, 1), None); // not searched deeply enough
+        assert_eq!(singular_goal(&policy, Entry { bound: Bound::Upper, ..entry }, 10, 1), None);
+        assert_eq!(singular_goal(&policy, Entry { mv: Move::NONE, ..entry }, 10, 1), None);
+        assert_eq!(singular_goal(&policy, Entry { score: MATE - 5, ..entry }, 10, 1), None);
     }
 
     /// The search without any skipping: simple, slow, and surely right.

@@ -15,6 +15,8 @@ use crate::movegen::{MoveList, allowed_squares, promotion_zone};
 use crate::position::Position;
 use crate::types::{Color, Kind, Move};
 
+use super::policy::Policy;
+
 /// Rough values of the pieces, used only to sort moves.
 pub fn value(kind: Kind) -> i32 {
     match kind {
@@ -115,15 +117,18 @@ pub struct History {
     scores: Box<[[[i32; 81]; Kind::COUNT]; 2]>,
     /// Two killers for each distance from the root.
     killers: Vec<[Move; 2]>,
+    /// How much to learn from a success, and what else to prefer.
+    policy: Policy,
 }
 
 const HISTORY_LIMIT: i32 = 1 << 14;
 
 impl History {
-    pub fn new(max_ply: usize) -> History {
+    pub fn new(max_ply: usize, policy: Policy) -> History {
         History {
             scores: Box::new([[[0; 81]; Kind::COUNT]; 2]),
             killers: vec![[Move::NONE; 2]; max_ply],
+            policy,
         }
     }
 
@@ -146,7 +151,7 @@ impl History {
             *killers = [best, killers[0]];
         }
         // A deeper search is better evidence.
-        let bonus = (150 * depth).min(HISTORY_LIMIT / 8);
+        let bonus = (self.policy.history_per_depth * depth).min(HISTORY_LIMIT / 8);
         self.adjust(position, best, bonus);
         for &mv in tried {
             self.adjust(position, mv, -bonus);
@@ -197,6 +202,7 @@ impl<'a> Picker<'a> {
     ) -> Picker<'a> {
         let us = position.side_to_move();
         let killers = history.killers[ply];
+        let policy = &history.policy;
         let mut ranks = Vec::with_capacity(if only_noisy { 16 } else { moves.len() });
         for (index, &mv) in moves.iter().enumerate() {
             let noisy = is_noisy(position, mv);
@@ -208,7 +214,7 @@ impl<'a> Picker<'a> {
                 i32::MAX
             } else if noisy {
                 let victim = position.piece_on(mv.to()).map_or(0, |piece| value(piece.kind));
-                let promotion = if mv.is_promotion() { 400 } else { 0 };
+                let promotion = if mv.is_promotion() { policy.promotion_capture } else { 0 };
                 // A capture that loses material goes to the very end.
                 let class = if exchange_gains(position, mv, 0) { 1 << 20 } else { -(1 << 20) };
                 class + 16 * (victim + promotion) - value(kind)
@@ -217,7 +223,8 @@ impl<'a> Picker<'a> {
             } else if mv == killers[1] {
                 1 << 19
             } else {
-                history.get(us, kind, mv) + if mv.is_promotion() { 2000 } else { 0 }
+                let promotion = if mv.is_promotion() { policy.promotion_quiet } else { 0 };
+                history.get(us, kind, mv) + promotion
             };
             ranks.push((rank, index as u16));
         }
@@ -243,7 +250,7 @@ mod tests {
     fn history_remembers_good_and_bad_moves() {
         let position = Position::start();
         let [good, bad, other] = ["2g2f", "9g9f", "7g7f"].map(|m| position.parse_move(m).unwrap());
-        let mut history = History::new(4);
+        let mut history = History::new(4, Policy::default());
         history.reward(&position, good, &[bad], 5, 0);
         assert_eq!(history.score(&position, good), 750);
         assert_eq!(history.score(&position, bad), -750);
