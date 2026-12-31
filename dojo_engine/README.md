@@ -8,10 +8,15 @@ It is meant to play well on a mid-range phone with short thinking times.
 | 1. Rules | done |
 | 2. NNUE evaluation (`nn.bin` from [`train_nnue.py`](../doc/nnue/NNUE_Training.md)) | done |
 | 3. Alpha-beta search and a USI program | done |
-| 4. Stronger search: two profiles, see below | in progress |
+| 4. Stronger search: two profiles, see below | done: `yaneuraou` beat ぴよ将棋 Lv40 10–0; `dojo` can still learn from it |
 | 5. Several CPU cores, tests on the phone | done |
 
 The library knows nothing about any app or user interface.
+
+- **To use it in an app,** read [Deployment.md](../doc/nnue/Deployment.md). The
+  shortest working program is `examples/choose_move.rs`.
+- **How much memory it needs, and why,** is explained in
+  [Memory_Usage.md](../doc/nnue/Memory_Usage.md).
 
 ## Rules
 
@@ -109,7 +114,7 @@ cargo run --release --bin dojo_match -- \
 Ten games only show a very large difference. Leave out `--games` for a reliable
 answer.
 
-The profile `yaneuraou` needs about 90 MB of memory more for each thread. On the
+The profile `yaneuraou` needs 91 MB of memory more for each thread. On the
 two fast cores of a Nokia G50 it searches 630,000 positions per second (`dojo`:
 846,000) with the first version, and looked 25 and 26 moves ahead in 14.5 seconds in two test positions
 (2026-12-31).

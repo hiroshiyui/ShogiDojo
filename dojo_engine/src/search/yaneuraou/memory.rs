@@ -13,7 +13,8 @@
 //! The `corrections` are something else: how far the network's evaluation was
 //! from what the search found later, in positions that look alike.
 //!
-//! One `Memory` takes about 90 MB, most of it for `follow` and `pawns`.
+//! One `Memory` takes 91 MB, most of it for `follow` and `pawns`. The sizes are
+//! explained in `doc/nnue/Memory_Usage.md`.
 
 use crate::position::Position;
 use crate::types::{Color, Kind, Move, Square};
@@ -289,6 +290,25 @@ mod tests {
         assert!(value < 5300);
         nudge(&mut value, -1_000_000, QUIET_LIMIT);
         assert!(value >= -7183);
+    }
+
+    /// If this fails, the size has changed: update `doc/nnue/Memory_Usage.md` too.
+    #[test]
+    fn needs_as_much_space_as_documented() {
+        let memory = Memory::default();
+        let mut numbers = [
+            &memory.quiet,
+            &memory.near_root,
+            &memory.follow,
+            &memory.pawns,
+            &memory.captures,
+            &memory.follow_corrections,
+        ]
+        .map(Vec::len)
+        .iter()
+        .sum::<usize>();
+        numbers += memory.corrections.iter().map(Vec::len).sum::<usize>();
+        assert_eq!(numbers * size_of::<i16>(), 90_635_808);
     }
 
     #[test]

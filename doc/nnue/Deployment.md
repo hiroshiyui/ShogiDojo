@@ -1,0 +1,157 @@
+# Using dojo_engine in an app
+
+This guide is for developers of an app that wants to play Shogi with our engine,
+for example on Android. It covers the setup that we recommend and have tested on a
+phone:
+
+| Part | Choice |
+|---|---|
+| Engine | `dojo_engine/` (Rust, no dependencies) |
+| Search profile | `yaneuraou` |
+| Network | `nnue_kp256.bin` (K-P, 0.9 MB) in the root of this repository |
+| CPU cores | 2, the fast ones |
+| Thinking time | up to about 14 seconds per move for full strength |
+
+The older Bonanza networks (`.onnx`) work in a different way. They have their own
+guide: [Bonanza deployment](../bonanza/Deployment.md).
+
+## 1. Two ways to connect the engine
+
+| | As a Rust library | As a USI program |
+|---|---|---|
+| How | the app calls `dojo_engine::search::search` | the app starts `dojo_usi` and exchanges lines of text |
+| Good for | an app that is partly written in Rust | existing Shogi apps with USI support |
+
+Prefer the library inside a phone app. It needs no second process, and mistakes
+show up when compiling. USI is described in
+[the engine's README](../../dojo_engine/README.md#search).
+
+## 2. The library in a few lines
+
+[`dojo_engine/examples/choose_move.rs`](../../dojo_engine/examples/choose_move.rs)
+is a complete program. Try it on a PC first:
+
+```bash
+cd dojo_engine
+cargo run --release --example choose_move -- ../nnue_kp256.bin 1000
+```
+
+An app follows the same steps:
+
+1. **Once, at the start:** read the network with `Network::from_bytes` and create
+   the table of known positions with `Table::new(64)` (in MB). `from_bytes` takes
+   bytes, not a file name, so the network may come from the app's own resources.
+2. **Before each new game:** call `table.clear()`.
+3. **For each move of the engine:** call `search` with the position, the limits
+   and a `stop` flag.
+4. **Look at the answer**, a `Decision`:
+
+| `Decision` | Meaning |
+|---|---|
+| `Play(mv)` | Play this move. `mv.to_string()` gives USI notation, e.g. `7g7f` or `P*5e`. |
+| `Resign` | There is no legal move: the engine is mated. |
+| `DeclareWin` | The engine wins by the entering-king rule (入玉宣言, 27 points). |
+
+The engine never resigns early. If the app should resign in hopeless positions,
+use the score in the `Report`: it is for the side to move, and about 100 is a pawn.
+
+## 3. Rules that are easy to miss
+
+- **Play all moves of the game from its start.** A position made from a later SFEN
+  has no history, so the engine cannot notice repetition (千日手) or perpetual
+  check. `Position::from_usi("startpos moves 7g7f 3c3d")` does this for you.
+- **`search` blocks until it has an answer.** Call it on a separate thread, never on
+  the one that draws the screen.
+- **To move at once, set `stop` to `true`** from another thread. The engine then
+  answers with the best move so far. Do this too when the user leaves the game.
+- **Keep the same `Table` during a game.** The profile `yaneuraou` also stores there
+  what it has learned about good moves.
+- **Run only one search at a time.** A second one would compete for the same two cores.
+- **The default profile is `dojo`,** which is much weaker. Set
+  `profile: Profile::Yaneuraou`.
+
+## 4. Settings
+
+| Setting | Recommended | Why |
+|---|---|---|
+| `threads` | 2 | A Nokia G50 has two fast cores and six slow ones. **Using all cores can freeze the phone.** Never use more than the number of fast cores. |
+| `profile` | `Profile::Yaneuraou` | It won 97.6% of 42 games against `Profile::Dojo`. |
+| `Table::new` | 64 MB | Tested. A smaller table saves memory, but we did not measure what it costs. |
+| `time` | `Budget::fixed(...)` | A fixed time per move. `Budget::from_clock` divides the time of a game clock. |
+| `nodes` | none | Limits the number of positions instead of the time. The strength then does not depend on the device. |
+
+For weaker levels, lower `nodes` or `time`. We have not measured which value gives
+which strength.
+
+### Memory
+
+With these settings, the engine uses **about 254 MB while it plays**, also between its
+moves. `Table::new(16)` would save 50 MB, and one thread less 91 MB; we have not
+measured what that costs in strength. When the app goes to the background,
+`table.clear()` gives back 181 MB, and dropping the `Table` nearly everything.
+
+[Memory_Usage.md](Memory_Usage.md) explains where the memory goes and how to measure
+it.
+
+### Which cores does Android use?
+
+In our tests, the command `taskset` kept the engine on the two fast cores. The
+library does not do that itself. An app must either set the CPU affinity of its
+search threads or leave the choice to Android. **We have not tested the second way.**
+Check the speed there first: it should be close to the numbers in section 6.
+
+## 5. Building for Android
+
+```bash
+rustup target add aarch64-linux-android
+```
+
+- The engine is in a subfolder of this repository. In `Cargo.toml`, use a path
+  (`dojo_engine = { path = "../ShogiDojo/dojo_engine" }`) or this repository as a
+  `git` dependency.
+- **Compile it with optimization, also while developing.** Without it, the engine
+  is many times slower. Cargo ignores the profile settings of a dependency, so put
+  this into the app's own `Cargo.toml`:
+
+  ```toml
+  [profile.dev.package.dojo_engine]
+  opt-level = 3
+
+  [profile.release]
+  lto = true
+  codegen-units = 1
+  ```
+
+- The engine chooses the best processor instructions while running. One build works
+  for all 64-bit ARM phones.
+- `dojo_engine/tools/phone.sh` runs the tests, or a program, on a phone connected
+  over USB.
+
+## 6. What to expect on a phone
+
+Measured on a Nokia G50 (Snapdragon 480, 5.6 GB of memory) with the recommended
+settings, on its two fast cores (2026-12-31):
+
+| | Result |
+|---|---|
+| Tests of the engine | all pass |
+| Same moves and scores as on a PC | yes, in 8 of 8 positions (one thread, 400,000 positions each) |
+| Speed | about 660,000 positions per second in one test position |
+| Speed after 5 minutes without a break | unchanged |
+| Battery temperature during these 5 minutes | from 28.7 to 29.6 °C |
+| Memory while thinking | 254 MB |
+
+**Strength:** with these settings and 9.1 million positions per move, about 14.5
+seconds on this phone, the engine won 10–0 against ぴよ将棋 Lv40. For that match the
+engine ran on a PC, limited to this number of positions; see
+[Search_Techniques.md](Search_Techniques.md#the-same-opponent-with-the-profile-yaneuraou).
+
+**Not tested yet:** whole games with the engine on the phone, the engine inside an
+app, other phones, and the strength with less time per move.
+
+## 7. License
+
+`dojo_engine` is published under the GPL, version 3 or later. An app that contains it
+must be published under compatible terms, with its source code. The profile
+`yaneuraou` follows YaneuraOu and Stockfish: name them as [NOTICE.md](../../NOTICE.md)
+does.

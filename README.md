@@ -17,6 +17,8 @@ New members should start with the [Bonanza reference](doc/bonanza/Bonanza_Refere
 | [NNUE_Training.md](doc/nnue/NNUE_Training.md) | NNUE networks: data, types, training, use in YaneuraOu, comparison with Bonanza |
 | [dojo_engine](dojo_engine/README.md) | The Rust engine: rules, evaluation, search, USI program |
 | [Search_Techniques.md](doc/nnue/Search_Techniques.md) | What to try next in the engine's search, and why |
+| [NNUE Deployment.md](doc/nnue/Deployment.md) | How to use `dojo_engine` in an app: setup, code, settings, Android |
+| [Memory_Usage.md](doc/nnue/Memory_Usage.md) | How much memory the engine needs while playing, and why |
 | [TODO.md](doc/TODO.md) | Roadmap |
 
 Earlier revisions also contained a different NNUE pipeline and an AlphaZero self-play pipeline. They were removed before release 0.0.1 and remain in the git history (last present in commit `ddfc657`).
