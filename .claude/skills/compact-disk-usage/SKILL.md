@@ -23,8 +23,9 @@ Compression ratios measured on this repo's data with `zstd -9`:
 | Tier | Path | Typical size | Action | Compressed | Restore cost |
 |---|---|---|---|---|---|
 | keep | `data/wdoor*.7z` | ~3.6 GB | **never touch** | — | — |
+| keep | `data/incoming-*/*.7z` | ~0.4 GB | **never touch**: newer archives. `incoming-2026-12-29/wdoor2026.7z` is the only source of the 2026 games after 2026-04-10 | — | — |
 | keep | `data/wdoor_all_files.txt`, `data/wdoor_files.txt` | few MB | **never touch** (sorted lists make re-preprocessing reproduce identical shards) | — | — |
-| 1 | `data/wdoor/` (extracted CSA) | ~25 GB | remove — already archived as `data/wdoor<year>.7z` | 3.6 GB (existing) | minutes (`7z x`) |
+| 1 | `data/wdoor/` (extracted CSA) | ~25 GB for all years | remove — already archived, but **check in which archive** (step 3) | 3.6 GB (existing) | minutes (`7z x`) |
 | 2 | intermediate checkpoints: `checkpoints/<run>/bonanza_step_*.pt`, all but the last `bonanza_epoch_*.pt`, older runs' `checkpoints/epoch_*.pt` | ~37–58 MB each | archive → `checkpoints/archive/<run>-intermediate.tar.zst` | **~87–92%** — float weights and Adam optimizer state are near-random bytes; saves little (2.63 → 2.41 GB for 72 v2 step checkpoints) | seconds |
 | 3 | `data/packed/<name>/` (packed shards) | ~94 GB for full wdoor | archive → `data/archive/packed-<name>.tar.zst` | **~6–7% (~6 GB)** — consecutive positions in a game are nearly identical | ~10 min decompress vs ~18 h re-preprocessing |
 
@@ -51,9 +52,18 @@ alternative; offer both.
    ```
    and list checkpoint files per run directory (`ls -la checkpoints/<run>/`).
 3. **Verify preconditions per tier:**
-   - Tier 1: every year that has a `data/wdoor/<year>/` directory must
-     also have `data/wdoor<year>.7z`, and `7z t data/wdoor<year>.7z`
-     must pass. Years without a good archive are archived like tier 2/3
+   - Tier 1: for every `data/wdoor/<year>/`, find an archive that contains
+     exactly these files. **The name is not enough:** there are two different
+     `wdoor2026.7z`, with 37,897 games (April 2026) and 146,236 games (December
+     2026). Give the script all candidates, the newest first; it compares names,
+     sizes and checksums (about 15 seconds for 100,000 files):
+     ```bash
+     python .claude/skills/compact-disk-usage/check_archive.py data/wdoor/<year> \
+         $(ls -d data/incoming-*/wdoor<year>.7z data/wdoor<year>.7z 2>/dev/null)
+     ```
+     It must print `COMPLETE`, and `7z t` must pass for the archive that it
+     names. Remember that archive for the plan and the restore command.
+     A year without a complete, intact archive is archived like tier 2/3
      instead (`tar -cf - -C data/wdoor <year> | zstd -9 -T0 -o data/archive/wdoor-<year>.tar.zst`).
    - Tier 2: the run must have a `bonanza_best.pt` or a final epoch
      checkpoint that stays uncompressed. Suggest exporting the best model
@@ -89,19 +99,21 @@ alternative; offer both.
       the originals, and report.
    3. Only after verification, remove the originals by explicit path
       (never `rm -rf data` or `rm -rf checkpoints`).
-   For tier 1, remove `data/wdoor/<year>/` only for years whose `.7z`
-   passed `7z t`.
+   For tier 1, remove `data/wdoor/<year>/` only for years with an archive that
+   passed both checks of step 3.
 6. **Report** the new `df -h .`, the archives created (with sizes), and
    the restore commands below.
 
 ## Restore commands (include in the final report)
 
 ```bash
-# Extracted CSA files (tier 1). Each archive already contains its
-# <year>/ directory, so extract every archive straight into data/wdoor
-# (NOT into data/wdoor/<year>, which would nest 2026/2026/...).
+# Extracted CSA files (tier 1). Name the archive that step 3 found for each
+# year. Each one already contains its <year>/ directory, so extract it straight
+# into data/wdoor (NOT into data/wdoor/<year>, which would nest 2026/2026/...).
 mkdir -p data/wdoor
-for a in data/wdoor20*.7z; do 7z x -aos -o"data/wdoor" "$a"; done
+7z x -aos -o"data/wdoor" data/wdoor2025.7z
+# The complete 2026 games are in the newer archive, not in data/wdoor2026.7z:
+7z x -aos -o"data/wdoor" data/incoming-2026-12-29/wdoor2026.7z
 
 # Packed shards (tier 3) — ~10 minutes
 zstd -dc data/archive/packed-<name>.tar.zst | tar -xf - -C data/packed
@@ -123,6 +135,8 @@ python scripts/bonanza/preprocess_kifu.py --data-list data/wdoor_all_files.txt \
 - Deleting without an archive requires a separate, explicit
   confirmation naming the path; approval for one tier does not extend
   to another.
+- An archive counts as a copy only after `check_archive.py` has compared the
+  contents. Never conclude it from the file name.
 - Never touch `.7z` archives, file lists, archives under `*/archive/`,
   final/best checkpoints, or git-tracked files.
 - Moving instead of compressing (e.g. packed shards to a second NVMe
