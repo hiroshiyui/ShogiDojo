@@ -130,9 +130,12 @@ cargo build --release --bin dojo_usi      # target/release/dojo_usi
 | `FV_SCALE` | 16 | Divides the scores: 16 for our networks, 24 for Suisho5's |
 | `NetworkDelay` | 100 | Milliseconds of each move kept back for delays |
 
-On one core of the Nokia G50 it searches about 500,000 positions per second. In
-two test positions it looked 17 and 21 moves ahead within 7 seconds
-(2026-12-30).
+On one core of the Nokia G50 it searches 400,000 to 500,000 positions per second.
+In two test positions it looked 17 and 21 moves ahead within 7 seconds
+(2026-12-30). With `Threads` 2 it is twice as fast: 846,000 instead of 410,000
+positions per second in one position (2026-12-31). **Do not use more threads than
+the phone has fast cores**, which is two on the G50: the slow ones add little, and
+Android needs them.
 
 ## Testing
 
@@ -162,6 +165,8 @@ export ANDROID_NDK_HOME=/path/to/ndk
 tools/phone.sh test
 tools/phone.sh run evaluate nn.bin --speed
 ```
+
+Programs started this way use only the fastest cores of the phone.
 
 ## License
 

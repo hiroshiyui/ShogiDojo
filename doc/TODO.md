@@ -57,8 +57,8 @@ Bonanza" below).
     `dojo_engine/README.md`, next steps in `doc/nnue/Search_Techniques.md`
   - [x] Main training run on 4 billion positions (2026-12-31): the network is
     `nnue_kp256.bin`, results in `doc/nnue/NNUE_Training.md`
-  - [x] Use several CPU cores (2026-12-31): +200 Elo with 4 cores on a PC,
-    not measured on a phone yet
+  - [x] Use several CPU cores (2026-12-31): +200 Elo with 4 cores on a PC;
+    twice the speed with the 2 fast cores of a Nokia G50
   - [ ] Match against v3 on the phone itself, at equal thinking time
 - [ ] **Transformer trunk** *(research idea)*. Replace the convolutional
   trunk with attention over board squares and hand pieces. Drops fit
