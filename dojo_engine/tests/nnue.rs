@@ -91,7 +91,7 @@ fn all_simd_versions_agree() {
 /// after replacing the file on purpose.
 #[test]
 fn shipped_network_scores_known_positions() {
-    let network = Network::from_bytes(include_bytes!("../../nnue_kp256.bin")).unwrap();
+    let network = Network::from_bytes(include_bytes!("../../nnue_kp256.nnue")).unwrap();
     for (sfen, score) in [
         ("lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1", 82),
         ("l+B4k1l/6gs1/p1sg+bpnpp/4p1p2/3p3r1/1pp1R4/PP1P1PP1P/1SG4P1/LN2KGSNL b N2p 61", -633),

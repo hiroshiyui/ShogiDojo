@@ -75,7 +75,7 @@ everything else: the rules, the network, the table and the threads.
 | `dojo` (default) | Our own search, in `src/search/mod.rs`. It grows by one tested technique at a time, and is the easier one to read. |
 | `yaneuraou` | An imitation of the search of [YaneuraOu](https://github.com/yaneurao/YaneuraOu) (やねうら王), in `src/search/yaneuraou/`. It takes over all techniques at once, because they depend on each other. See [NOTICE.md](../NOTICE.md) for its origin. |
 
-First results (2026-12-31, `nnue_kp256.bin`, one core of a PC):
+First results (2026-12-31, `nnue_kp256.nnue`, one core of a PC):
 
 | `yaneuraou` against | Per move | Games | Score |
 |---|---|---|---|
@@ -108,7 +108,7 @@ To let the profiles play each other, start the same program twice:
 cargo run --release --bin dojo_match -- \
     --new target/release/dojo_usi --new-option Profile=yaneuraou \
     --old target/release/dojo_usi --old-option Profile=dojo \
-    --option EvalFile=../nnue_kp256.bin --go "movetime 200" --games 10
+    --option EvalFile=../nnue_kp256.nnue --go "movetime 200" --games 10
 ```
 
 Ten games only show a very large difference. Leave out `--games` for a reliable
@@ -174,7 +174,7 @@ The openings are 1,000 balanced positions from Floodgate games
 the result is clear.
 
 To play against it in an app such as ShogiHome, register this program as a USI
-engine and set its option `EvalFile` to our trained network, `nnue_kp256.bin` in
+engine and set its option `EvalFile` to our trained network, `nnue_kp256.nnue` in
 the folder above this one, or to another `nn.bin`:
 
 ```bash

@@ -117,7 +117,7 @@ G50 searches in 10 seconds (4 million):
 | Network | Won | Lost |
 |---|---|---|
 | First K-P (1 billion positions, twice) | 4 | 6 |
-| `nnue_kp256.bin` (4 billion) | 3 | 7 |
+| `nnue_kp256.nnue` (4 billion) | 3 | 7 |
 
 YaneuraOu with Suisho5's network then judged 18 of these games:
 
@@ -155,7 +155,7 @@ ten more games against Lv40. **It won all ten, each by checkmate.**
 | `dojo`, one core for 10 seconds | 4 million | 3 | 7 |
 | **`yaneuraou`, two cores for 14.5 seconds** | 9.1 million | **10** | **0** |
 
-Both rows use the same network, `nnue_kp256.bin`. The second search also had more
+Both rows use the same network, `nnue_kp256.nnue`. The second search also had more
 positions, so the search alone does not explain the whole difference. But in a direct
 match with equal time, `yaneuraou` scored 98% against `dojo`.
 
@@ -187,7 +187,7 @@ our own (profile `dojo`):
 
 **Which of these matter?** We built YaneuraOu so that single techniques can be
 switched off, and let it play against its complete self (100,000 positions per
-move, `nnue_kp256.bin`). We stopped these matches early, so the numbers are rough:
+move, `nnue_kp256.nnue`). We stopped these matches early, so the numbers are rough:
 
 | Switched off | Games | Score | Elo |
 |---|---|---|---|

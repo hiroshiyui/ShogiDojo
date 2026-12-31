@@ -37,7 +37,7 @@ ShogiDojo/
 ├── (the same folders with nnue/ instead of bonanza/)
 ├── dojo_engine/               # Alpha-beta engine in Rust (its own Cargo project)
 ├── bonanza.onnx, bonanza_v2.onnx, bonanza_v3.onnx   # Exported trained networks
-├── nnue_kp256.bin             # Trained NNUE network for dojo_engine
+├── nnue_kp256.nnue            # Trained NNUE network for dojo_engine
 └── pyproject.toml
 ```
 
@@ -140,7 +140,7 @@ Three exported networks are committed at the repository root, with identical I/O
 | `bonanza_v2.onnx` | v2, 10×128 | 3.0M | 12 MB | 54.3% held-out accuracy; beat v1 208–0 |
 | `bonanza_v3.onnx` | v3, 15×192 | 10.1M | 20 MB (half precision) | 56.4% held-out accuracy; ~3.3× slower per position than v2 on a PC CPU |
 
-The NNUE network `nnue_kp256.bin` (K-P, 456K weights, 0.9 MB) is there too, but it is not an ONNX file: it is for [dojo_engine](dojo_engine/README.md). It was trained on [nodchip's Suisho5 dataset](https://huggingface.co/datasets/nodchip/shogi_suisho5_depth9) (MIT licence); see [NNUE Training](doc/nnue/NNUE_Training.md#the-trained-network).
+The NNUE network `nnue_kp256.nnue` (K-P, 456K weights, 0.9 MB) is there too, but it is not an ONNX file: it is for [dojo_engine](dojo_engine/README.md). It was trained on [nodchip's Suisho5 dataset](https://huggingface.co/datasets/nodchip/shogi_suisho5_depth9) (MIT licence); see [NNUE Training](doc/nnue/NNUE_Training.md#the-trained-network).
 
 Larger networks must be exported with matching size flags, e.g. `--num-blocks 10 --num-filters 128 --value-head-hidden 128` for v2, or `--num-blocks 15 --num-filters 192 --value-head-hidden 128` for v3.
 

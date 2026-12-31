@@ -1,4 +1,4 @@
-"""The trained network at the repository root, ``nnue_kp256.bin``.
+"""The trained network at the repository root, ``nnue_kp256.nnue``.
 
 The engine has the same test in ``dojo_engine/tests/nnue.rs``. If only one of
 the two fails, Python and Rust no longer calculate the same. If both fail, the
@@ -17,7 +17,7 @@ from shogi_dojo.nnue.nnue_file import read_nnue
 
 from .positions import make_records
 
-NETWORK = Path(__file__).parents[2] / "nnue_kp256.bin"
+NETWORK = Path(__file__).parents[2] / "nnue_kp256.nnue"
 
 
 @pytest.mark.parametrize("sfen, score", [

@@ -185,13 +185,13 @@ better predictions do not always mean stronger play.
 
 ### The trained network
 
-`nnue_kp256.bin` at the root of this repository is the `best/nn.bin` of
+`nnue_kp256.nnue` at the root of this repository is the `best/nn.bin` of
 `configs/nnue/kp256.yaml`, trained on 2026-12-31 in 46 minutes:
 
 | Network | Positions | Validation loss | Score loss |
 |---|---|---|---|
 | First run | 1 billion, each seen twice | 0.02487 | 0.01921 |
-| **`nnue_kp256.bin`** | 4 billion, each seen once | **0.02422** | **0.01858** |
+| **`nnue_kp256.nnue`** | 4 billion, each seen once | **0.02422** | **0.01858** |
 | Suisho5's own (HalfKP, 64 MB) | | 0.0221 | 0.0165 |
 
 It also plays better: with the same engine and 60 ms per move, it scored **58.3%
@@ -211,7 +211,7 @@ measured with `scripts/nnue/evaluate_network.py`:
 
 | Network | File size | Validation loss | Score loss |
 |---|---|---|---|
-| K-P (`nnue_kp256.bin`) | 0.9 MB | 0.02435 | 0.01870 |
+| K-P (`nnue_kp256.nnue`) | 0.9 MB | 0.02435 | 0.01870 |
 | **HalfKP** | 64 MB | **0.02316** | **0.01757** |
 
 (The losses of K-P differ a little from the table above, which shows the values
@@ -236,7 +236,7 @@ one core of a PC (2026-12-31):
 
 ## 5. Playing with the network
 
-**In `dojo_engine`:** set its option `EvalFile` to `nnue_kp256.bin`, or to the
+**In `dojo_engine`:** set its option `EvalFile` to `nnue_kp256.nnue`, or to the
 `nn.bin` of your own training. Its
 [README](../../dojo_engine/README.md) shows how to use it in a Shogi app and in
 matches.

@@ -8,7 +8,7 @@ phone:
 |---|---|
 | Engine | `dojo_engine/` (Rust, no dependencies) |
 | Search profile | `yaneuraou` |
-| Network | `nnue_kp256.bin` (K-P, 0.9 MB) in the root of this repository |
+| Network | `nnue_kp256.nnue` (K-P, 0.9 MB) in the root of this repository |
 | CPU cores | 2, the fast ones |
 | Thinking time | up to about 14 seconds per move for full strength |
 
@@ -33,7 +33,7 @@ is a complete program. Try it on a PC first:
 
 ```bash
 cd dojo_engine
-cargo run --release --example choose_move -- ../nnue_kp256.bin 1000
+cargo run --release --example choose_move -- ../nnue_kp256.nnue 1000
 ```
 
 An app follows the same steps:

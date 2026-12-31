@@ -1,7 +1,7 @@
 //! The smallest useful program: let the engine choose a move.
 //!
 //! ```bash
-//! cargo run --release --example choose_move -- ../nnue_kp256.bin 1000
+//! cargo run --release --example choose_move -- ../nnue_kp256.nnue 1000
 //! ```
 //!
 //! An app does the same, see `doc/nnue/Deployment.md`.
