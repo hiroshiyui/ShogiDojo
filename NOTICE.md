@@ -22,7 +22,9 @@ The search profile `yaneuraou` of our engine
 developers. Both are published under the GNU General Public License v3. We wrote
 the code anew in Rust, but its structure, techniques and numbers come from
 YaneuraOu, so treat this folder as a derived work. The rest of `dojo_engine`,
-including the default profile `dojo`, is our own.
+including the default profile `dojo`, is our own, with one exception: the piece
+values used to sort moves and to judge exchanges (`value` in
+`dojo_engine/src/search/ordering.rs`) are YaneuraOu's.
 
 ## Data sources used for training
 
