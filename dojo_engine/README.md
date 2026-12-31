@@ -75,6 +75,7 @@ Results so far, at 60 ms per move with a K-P network (2026-12-30):
 | History decides the reduction | 622 | 55.9% | +41 (+14 to +69) |
 | Singular extensions with multi-cut | 148 | 60.8% | +76 (+28 to +128) |
 | Noticing whether the position is improving | 120 | 66.7% | +120 (+54 to +196) |
+| Futility pruning only when further behind (180 instead of 120 per move) | 662 | 54.8% | +34 (+9 to +59) |
 
 **Several cores:** with 4 cores, it beat itself with 1 core by 76.0% in 50 games,
 Elo +200 (+106 to +334), at 100 ms per move on a PC (2026-12-31). The number of
@@ -94,6 +95,8 @@ Tried and left out:
 | Checks at the start of the quiescence search, alone | 234 | 58.5% | +60 (+18 to +104) |
 | The same, on top of "improving" | 318 | 46.7% | -23 (-60 to +14) |
 | Skipping moves with a bad history at shallow depth | 796 | 51.4% | +10 (-12 to +32) |
+| Reducing late moves half a step less | 800 | 48.8% | -9 (-32 to +14) |
+| Reducing captures too | 164 | 43.0% | -49 (-100 to -0) |
 | Generating moves in stages | 1200 | 52.2% | +16 (-4 to +35) |
 
 What to try next, and why:

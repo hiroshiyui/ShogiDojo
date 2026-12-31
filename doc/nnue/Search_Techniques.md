@@ -199,7 +199,7 @@ results are under "Progress on the list".
 | 6 | **Singular extensions** with a margin set for Shogi | ~60–70, but hard to set right | medium | in the engine |
 | 7 | **Generate moves in stages** | speed: 1% is worth about 2 Elo | medium | not proven; measure the speed again |
 | 8 | **Checks in the quiescence search**, first step only | king attacks decide games; YaneuraOu describes it as an option | medium | won alone, but adds nothing now |
-| 9 | **Tune the numbers** in all of these by automatic matches | ours are guesses | computer time | open |
+| 9 | **Tune the numbers** in all of these by automatic matches | ours are guesses | computer time | in progress: one of the first 20 changes was better |
 
 Not worth trying soon: razoring, ProbCut, a second search after a null move.
 

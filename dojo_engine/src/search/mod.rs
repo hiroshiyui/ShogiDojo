@@ -445,8 +445,8 @@ impl<'a> Searcher<'a> {
             // have already failed ("late move pruning"). But never while we are
             // being mated: then every move must be tried.
             if guess && quiet && depth <= 6 && best > -MATE_LIMIT {
-                let hopeless = evaluation + 100 + 120 * depth <= alpha;
-                if hopeless || number as i32 > 4 + 2 * depth * depth {
+                let late = number as i32 > 4 + 2 * depth * depth;
+                if late || is_hopeless(evaluation, depth, alpha) {
                     continue;
                 }
             }
@@ -666,6 +666,13 @@ fn is_improving(before: i32, now: i32) -> bool {
     before > -INFINITE && now > before
 }
 
+/// Are we so far behind that a quiet move will not help? The more moves are left
+/// to search, the more can still change. Skipping less often than at first (180
+/// per move instead of 120) made the engine stronger.
+fn is_hopeless(evaluation: i32, depth: i32, alpha: i32) -> bool {
+    evaluation + 100 + 180 * depth <= alpha
+}
+
 /// How much less deeply to search the move with this number (0 is the first).
 ///
 /// `past` is the move's history score: moves that were good in other positions
@@ -731,6 +738,14 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn gives_up_only_when_far_behind() {
+        assert!(is_hopeless(-280, 1, 0));
+        assert!(!is_hopeless(-279, 1, 0));
+        assert!(!is_hopeless(-280, 2, 0)); // one more move to catch up
+        assert!(is_hopeless(100, 1, 380)); // what counts is the difference
     }
 
     #[test]
