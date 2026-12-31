@@ -10,7 +10,9 @@
 //! first is `key ^ second`. If two threads write at the same time and mix up an
 //! entry, the key no longer fits and the entry is ignored.
 
+use super::yaneuraou::Memory;
 use crate::types::Move;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
 
 /// What a stored score means. The search often proves only a limit.
@@ -21,6 +23,8 @@ pub enum Bound {
     Lower,
     /// The true score is this or lower.
     Upper,
+    /// There is no score: the position was only visited.
+    Unknown,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -29,6 +33,9 @@ pub struct Entry {
     pub score: i32,
     pub depth: i32,
     pub bound: Bound,
+    /// Was the position ever part of the best line, or close to it? Only the
+    /// profile `yaneuraou` uses this.
+    pub main_line: bool,
 }
 
 /// The first number is `key ^ data`; an unused slot is all 0.
@@ -45,12 +52,20 @@ pub struct Table {
     slots: Vec<Slot>,
     /// Increases with every search, to recognize old entries.
     age: AtomicU8,
+    /// What the threads of the profile `yaneuraou` keep from one move of the
+    /// game to the next. They take it out at the start and put it back at the
+    /// end, so nobody waits for the lock during a search.
+    pub(super) memories: Mutex<Vec<Memory>>,
 }
 
 impl Table {
     pub fn new(megabytes: usize) -> Table {
         let count = (megabytes.max(1) << 20) / size_of::<Slot>() / BUCKET * BUCKET;
-        Table { slots: (0..count).map(|_| Slot::default()).collect(), age: AtomicU8::new(0) }
+        Table {
+            slots: (0..count).map(|_| Slot::default()).collect(),
+            age: AtomicU8::new(0),
+            memories: Mutex::default(),
+        }
     }
 
     /// Forget everything (for a new game).
@@ -59,6 +74,7 @@ impl Table {
             slot.check.store(0, Relaxed);
             slot.data.store(0, Relaxed);
         }
+        self.memories.lock().expect("no thread panics").clear();
     }
 
     pub fn start_search(&self) {
@@ -101,6 +117,30 @@ impl Table {
         worst.check.store(key ^ data, Relaxed);
     }
 
+    /// Like [`put`](Table::put), but careful with what is known already: a best
+    /// move is only replaced by another move, and a much deeper result from the
+    /// same search stays.
+    pub fn improve(&self, key: u64, entry: Entry) {
+        let mut entry = entry;
+        let age = self.age.load(Relaxed);
+        for slot in self.bucket(key) {
+            let data = slot.data.load(Relaxed);
+            if data == 0 || slot.check.load(Relaxed) ^ data != key {
+                continue;
+            }
+            let known = unpack(data);
+            if entry.mv == Move::NONE {
+                entry.mv = known.mv;
+            }
+            let reach = entry.depth + 2 * entry.main_line as i32;
+            if entry.bound != Bound::Exact && reach <= known.depth - 4 && age_of(data) == age {
+                entry = Entry { mv: entry.mv, ..known };
+            }
+            break;
+        }
+        self.put(key, entry);
+    }
+
     /// How full the table is with entries of this search, in thousandths.
     pub fn permille_used(&self) -> usize {
         let age = self.age.load(Relaxed);
@@ -122,6 +162,7 @@ fn pack(entry: Entry, age: u8) -> u64 {
         | (entry.depth.clamp(0, 255) as u64) << 32
         | (age as u64) << 40
         | (entry.bound as u64) << 48
+        | (entry.main_line as u64) << 50
         | 1 << 63
 }
 
@@ -133,8 +174,10 @@ fn unpack(data: u64) -> Entry {
         bound: match data >> 48 & 3 {
             0 => Bound::Exact,
             1 => Bound::Lower,
-            _ => Bound::Upper,
+            2 => Bound::Upper,
+            _ => Bound::Unknown,
         },
+        main_line: data >> 50 & 1 != 0,
     }
 }
 
@@ -149,7 +192,7 @@ mod tests {
 
     fn entry(depth: i32, score: i32) -> Entry {
         let mv = Move::board(Square::new(60), Square::new(59), true);
-        Entry { mv, score, depth, bound: Bound::Lower }
+        Entry { mv, score, depth, bound: Bound::Lower, main_line: false }
     }
 
     #[test]
@@ -162,6 +205,33 @@ mod tests {
         }
         table.clear();
         assert_eq!(table.get(1), None);
+    }
+
+    #[test]
+    fn keeps_what_is_better() {
+        let table = Table::new(1);
+        let deep = Entry { main_line: true, ..entry(12, 50) };
+        table.improve(1, deep);
+        assert_eq!(table.get(1), Some(deep));
+        // Much shallower: only the move is new.
+        let other = Move::board(Square::new(1), Square::new(2), false);
+        table.improve(1, Entry { mv: other, ..entry(3, -70) });
+        assert_eq!(table.get(1), Some(Entry { mv: other, ..deep }));
+        // Without a move, the known one stays.
+        let nearly = Entry { mv: Move::NONE, bound: Bound::Upper, ..entry(10, 20) };
+        table.improve(1, nearly);
+        assert_eq!(table.get(1), Some(Entry { mv: other, ..nearly }));
+        // An exact score is always worth keeping, and so is one from a new search.
+        let exact = Entry { bound: Bound::Exact, ..entry(1, 5) };
+        table.improve(1, exact);
+        assert_eq!(table.get(1), Some(exact));
+        table.improve(1, deep);
+        table.start_search();
+        table.improve(1, entry(2, 9));
+        assert_eq!(table.get(1), Some(entry(2, 9)));
+        // A visit without a score.
+        table.improve(2, Entry { bound: Bound::Unknown, ..entry(0, 0) });
+        assert_eq!(table.get(2).unwrap().bound, Bound::Unknown);
     }
 
     #[test]

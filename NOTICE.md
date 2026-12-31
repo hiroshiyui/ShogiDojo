@@ -10,6 +10,20 @@ later (see `LICENSE`). Software dependencies carry their own licenses and
 are declared in `pyproject.toml`. The one that shapes this project's license is `python-shogi` (GPL-3.0-only),
 which the code imports at runtime.
 
+## Code that follows other projects
+
+### YaneuraOu (やねうら王)
+
+The search profile `yaneuraou` of our engine
+(`dojo_engine/src/search/yaneuraou/`) imitates the search of
+[YaneuraOu](https://github.com/yaneurao/YaneuraOu) v9.40 by Motohiro Isozaki
+(やねうらお) and its contributors. That search in turn follows
+[Stockfish](https://github.com/official-stockfish/Stockfish) by the Stockfish
+developers. Both are published under the GNU General Public License v3. We wrote
+the code anew in Rust, but its structure, techniques and numbers come from
+YaneuraOu, so treat this folder as a derived work. The rest of `dojo_engine`,
+including the default profile `dojo`, is our own.
+
 ## Data sources used for training
 
 ### Floodgate game records (shogi-server "wdoor" kifu archives)

@@ -75,7 +75,7 @@ pub fn legal_moves(position: &Position) -> MoveList {
     let king = position.king(us);
     let checkers = position.checkers();
 
-    king_moves(position, &mut list);
+    king_moves(position, !position.pieces(us), &mut list);
     if checkers.has_many() {
         return list; // two checks at once: only the king can help
     }
@@ -93,13 +93,84 @@ pub fn legal_moves(position: &Position) -> MoveList {
     list
 }
 
-fn king_moves(position: &Position, list: &mut MoveList) {
+/// All legal moves that take a piece. Only for a side that is not in check.
+///
+/// `legal_captures` and `legal_quiets` together give the same moves as
+/// [`legal_moves`]. A search that needs only captures, or that often stops
+/// after them, saves much time this way.
+pub fn legal_captures(position: &Position) -> MoveList {
+    debug_assert!(!position.in_check());
+    let mut list = MoveList::new();
+    let targets = position.pieces(position.side_to_move().other());
+    king_moves(position, targets, &mut list);
+    board_moves(position, targets, &mut list);
+    list
+}
+
+/// All legal moves to an empty square. Only for a side that is not in check.
+pub fn legal_quiets(position: &Position) -> MoveList {
+    debug_assert!(!position.in_check());
+    let mut list = MoveList::new();
+    let targets = !position.occupied();
+    king_moves(position, targets, &mut list);
+    board_moves(position, targets, &mut list);
+    drops(position, targets, &mut list);
+    list
+}
+
+/// Is this one move legal here? Gives the same answer as looking it up in
+/// [`legal_moves`], but without generating them all.
+pub fn is_legal(position: &Position, mv: Move) -> bool {
+    if mv == Move::NONE {
+        return false;
+    }
+    if position.in_check() {
+        return legal_moves(position).contains(&mv); // there are only a few
+    }
+    let us = position.side_to_move();
+    let to = mv.to();
+    let Some(from) = mv.from() else {
+        let kind = mv.dropped().expect("a move without an origin is a drop");
+        if position.hand(us, kind) == 0
+            || position.piece_on(to).is_some()
+            || !allowed_squares(kind, us).contains(to)
+        {
+            return false;
+        }
+        let same_file = || position.pieces_of(us, Kind::Pawn) & Bitboard::file(to.file());
+        let gives_check = || step_attacks(Kind::Pawn, us, to).contains(position.king(us.other()));
+        return kind != Kind::Pawn
+            || same_file().is_empty() && !(gives_check() && pawn_drop_is_mate(position, to));
+    };
+    let kind = match position.piece_on(from) {
+        Some(piece) if piece.color == us => piece.kind,
+        _ => return false,
+    };
+    let occupied = position.occupied();
+    if position.pieces(us).contains(to) || !attacks(kind, us, from, occupied).contains(to) {
+        return false;
+    }
+    let zone = promotion_zone(us);
+    let shape = if mv.is_promotion() {
+        kind.promoted().is_some() && (zone.contains(from) || zone.contains(to))
+    } else {
+        allowed_squares(kind, us).contains(to)
+    };
+    if kind == Kind::King {
+        let without_king = occupied ^ Bitboard::of(from);
+        return shape && position.attackers_to(to, us.other(), without_king).is_empty();
+    }
+    let king = position.king(us);
+    shape && (!position.pinned(us, occupied).contains(from) || line(king, from).contains(to))
+}
+
+fn king_moves(position: &Position, targets: Bitboard, list: &mut MoveList) {
     let us = position.side_to_move();
     let king = position.king(us);
     // Without the king itself: it cannot hide behind its own shadow when it
     // steps back along the line of a check.
     let occupied = position.occupied() ^ Bitboard::of(king);
-    for to in step_attacks(Kind::King, us, king) & !position.pieces(us) {
+    for to in step_attacks(Kind::King, us, king) & targets {
         if position.attackers_to(to, us.other(), occupied).is_empty() {
             list.push(Move::board(king, to, false));
         }

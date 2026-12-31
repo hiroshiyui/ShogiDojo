@@ -9,7 +9,7 @@ use crate::nnue::Network;
 use crate::position::Position;
 use crate::search::table::Table;
 use crate::search::time::{Budget, Clock};
-use crate::search::{Decision, Limits, MATE, MATE_LIMIT, Report, search};
+use crate::search::{Decision, Limits, MATE, MATE_LIMIT, Profile, Report, search};
 use crate::types::Color;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
@@ -25,6 +25,7 @@ pub struct Engine<W: Write + Send + 'static> {
     fv_scale: i32,
     hash_megabytes: usize,
     threads: usize,
+    profile: Profile,
     /// Time kept back for delays between the app and the engine.
     margin: Duration,
     /// Loaded at `isready`, which is when an app expects to wait.
@@ -42,6 +43,7 @@ impl<W: Write + Send + 'static> Engine<W> {
             fv_scale: crate::nnue::network::FV_SCALE,
             hash_megabytes: 64,
             threads: 1,
+            profile: Profile::default(),
             margin: Duration::from_millis(100),
             ready: None,
             stop: Arc::new(AtomicBool::new(false)),
@@ -75,6 +77,7 @@ impl<W: Write + Send + 'static> Engine<W> {
                 self.say("id author Shogi Dojo");
                 self.say("option name USI_Hash type spin default 64 min 1 max 4096");
                 self.say("option name Threads type spin default 1 min 1 max 64");
+                self.say("option name Profile type combo default dojo var dojo var yaneuraou");
                 self.say("option name EvalFile type filename default nn.bin");
                 self.say("option name FV_SCALE type spin default 16 min 1 max 128");
                 self.say("option name NetworkDelay type spin default 100 min 0 max 10000");
@@ -122,6 +125,13 @@ impl<W: Write + Send + 'static> Engine<W> {
                 self.threads = number(1, 64)?;
                 return Ok(()); // takes effect with the next search
             }
+            "Profile" => {
+                self.profile = match value.trim() {
+                    "dojo" => Profile::Dojo,
+                    "yaneuraou" => Profile::Yaneuraou,
+                    _ => return Err("Profile must be dojo or yaneuraou".into()),
+                };
+            }
             "EvalFile" => self.eval_file = value.trim().into(),
             "FV_SCALE" => self.fv_scale = number(1, 128)? as i32,
             "NetworkDelay" => self.margin = Duration::from_millis(number(0, 10_000)? as u64),
@@ -157,6 +167,7 @@ impl<W: Write + Send + 'static> Engine<W> {
         self.stop_thinking();
         let (mut limits, wait) = parse_go(text, self.position.side_to_move(), self.margin)?;
         limits.threads = self.threads;
+        limits.profile = self.profile;
         self.load()?;
         let (network, table) = self.ready.clone().expect("just loaded");
         let position = self.position.clone();

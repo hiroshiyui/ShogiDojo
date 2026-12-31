@@ -53,9 +53,9 @@ in fast games, so plain speed counts too.
 
 ## Source 2: YaneuraOu (Shogi)
 
-We read the search of [YaneuraOu](https://github.com/yaneurao/YaneuraOu) v9.40
-(`yaneuraou-search.cpp`) for ideas, and write our own code. It follows
-Stockfish, and its comments explain where Shogi is different:
+We read the comments in the search of
+[YaneuraOu](https://github.com/yaneurao/YaneuraOu) v9.40 (`yaneuraou-search.cpp`)
+for ideas; Source 5 compares the code itself. It follows Stockfish, and its comments explain where Shogi is different:
 
 - **Mate in one at the start of the quiescence search**: measured at **+37 Elo**
   at 1 second and +35 at 6 seconds per move (2016). Chess engines do not need
@@ -144,6 +144,48 @@ many do not make up for it. Part of this gap may be smaller at 4 million
 positions. It still shows where the most strength is to be gained: in what we do
 not have yet, and in better numbers for what we have (#9), more than in removing
 something.
+
+## Source 5: YaneuraOu's code, compared with ours
+
+On 2026-12-31 we read YaneuraOu's search (v9.40) line by line and compared it with
+our own (profile `dojo`):
+
+| | YaneuraOu | Our profile `dojo` |
+|---|---|---|
+| Which moves are shortened | all but the first, also captures and checks | quiet moves without check, from the 4th on |
+| By how much | steps of 1/1024 move, about 10 signals | whole moves, 4 signals |
+| Expectation | knows where a good reply will probably end the search, and shortens by 3.5 moves more there | none |
+| Null move | 7 + a third of the depth less | 4 + a quarter less |
+| Move order | 8 memories | 1 memory and 2 killer moves |
+| Skipping quiet moves | judged by the *shortened* depth | by the full depth |
+| Corrects the network | learns during the search where it is wrong | no |
+| Window at the root | ±5 and more | ±40 |
+| Captures at the end of a line | two per position, with exceptions | all that lose nothing |
+| Same board, fewer pieces in hand | nearly lost | not noticed |
+
+**Which of these matter?** We built YaneuraOu so that single techniques can be
+switched off, and let it play against its complete self (100,000 positions per
+move, `nnue_kp256.bin`). We stopped these matches early, so the numbers are rough:
+
+| Switched off | Games | Score | Elo |
+|---|---|---|---|
+| Late move reductions | 40 | 14% | -319 (-540 to -208) |
+| Singular extensions | 42 | 24% | -202 (-389 to -85) |
+| Reverse futility pruning | 40 | 28% | -168 (-280 to -82) |
+| Late move pruning (by the number of moves) | 40 | 28% | -168 (-307 to -67) |
+| Null move | 80 | 44% | -44 (-121 to +30) |
+| Mate in one, main search | 80 | 48% | -17 (-101 to +64) |
+| ProbCut | 40 | 53% | +17 (-89 to +127) |
+
+Our profile has the first five as well, in simpler forms. So what is missing is
+less a single technique than the way they work together: YaneuraOu can shorten
+boldly because its move order is good and it looks again when a shortened move
+turns out well. Tested one by one, some parts looked useless in our engine, for
+example shortening captures.
+
+Therefore we took over all of it at once, as the second search profile
+`yaneuraou` (see `dojo_engine/README.md`). With 1 million positions it looks 20
+moves deep in our test position, YaneuraOu 21, and our own profile 14.
 
 ## Progress on the list
 

@@ -1,6 +1,7 @@
 //! The move generator against known counts and against python-shogi.
 
-use dojo_engine::{Position, legal_moves, perft};
+use dojo_engine::movegen::{self, legal_captures, legal_quiets};
+use dojo_engine::{Color, Kind, Move, Position, Square, legal_moves, perft};
 
 fn position(text: &str) -> Position {
     Position::from_usi(text).unwrap()
@@ -41,6 +42,50 @@ fn same_moves_as_python_shogi() {
         count += 1;
     }
     assert_eq!(count, 3000);
+}
+
+/// Captures and quiet moves together are all moves, each of them once.
+#[test]
+fn captures_and_quiet_moves_are_all_moves() {
+    for line in include_str!("legal_moves.txt").lines().step_by(3) {
+        let position: Position = line.split('|').next().unwrap().parse().unwrap();
+        if position.in_check() {
+            continue;
+        }
+        let (captures, quiets) = (legal_captures(&position), legal_quiets(&position));
+        assert!(captures.iter().all(|mv| position.piece_on(mv.to()).is_some()));
+        assert!(quiets.iter().all(|mv| position.piece_on(mv.to()).is_none()));
+        let text = |moves: &[Move]| moves.iter().map(|mv| mv.to_string()).collect::<Vec<_>>();
+        let mut parts = [text(&captures), text(&quiets)].concat();
+        let mut all = text(&legal_moves(&position));
+        parts.sort();
+        all.sort();
+        assert_eq!(parts, all, "{line}");
+    }
+}
+
+/// Every move that can be written down, legal or not, must be judged as the
+/// generator does.
+#[test]
+fn judges_single_moves_correctly() {
+    let squares: Vec<Square> = Square::all().collect();
+    let mut every_move = vec![Move::NONE];
+    for &to in &squares {
+        every_move.extend(Kind::ALL[..Kind::HAND_COUNT].iter().map(|&kind| Move::drop(kind, to)));
+        for &from in squares.iter().filter(|&&from| from != to) {
+            every_move.extend([false, true].map(|promote| Move::board(from, to, promote)));
+        }
+    }
+    let mut sides = [0; 2];
+    for line in include_str!("legal_moves.txt").lines().step_by(10) {
+        let position: Position = line.split('|').next().unwrap().parse().unwrap();
+        let legal = legal_moves(&position);
+        for &mv in &every_move {
+            assert_eq!(movegen::is_legal(&position, mv), legal.contains(&mv), "{line} {mv}");
+        }
+        sides[(position.side_to_move() == Color::White) as usize] += 1;
+    }
+    assert!(sides.iter().all(|&count| count > 50));
 }
 
 /// Playing and taking back every move must restore the position exactly, and

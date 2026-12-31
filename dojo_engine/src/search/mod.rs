@@ -32,12 +32,16 @@
 //! differences in timing are enough to make them look at different lines. This
 //! is called "Lazy SMP": much simpler than dividing the work, and strong.
 //!
+//! **Two profiles.** All this describes our own search, [`Profile::Dojo`]. There
+//! is a second one that imitates the engine YaneuraOu, see [`yaneuraou`].
+//!
 //! The other modules: [`table`] remembers positions, [`ordering`] sorts the
 //! moves, [`time`] divides the thinking time.
 
 pub mod ordering;
 pub mod table;
 pub mod time;
+pub mod yaneuraou;
 
 use crate::movegen::legal_moves;
 use crate::nnue::{Evaluator, Network};
@@ -64,6 +68,17 @@ const REPETITION_WIN: i32 = 28_000;
 const MAX_EVALUATION: i32 = 27_000;
 const INFINITE: i32 = 32_000;
 
+/// Which search to use. Both share the rules, the network, the table and the
+/// threads; what differs is how they choose the moves to look at.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Profile {
+    /// Our own search. Each of its techniques has won a match.
+    #[default]
+    Dojo,
+    /// An imitation of YaneuraOu, see [`yaneuraou`].
+    Yaneuraou,
+}
+
 /// When to stop. Without any limit, the search runs until it is stopped.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Limits {
@@ -73,6 +88,7 @@ pub struct Limits {
     pub time: Option<Budget>,
     /// CPU cores to use; 0 means 1.
     pub threads: usize,
+    pub profile: Profile,
 }
 
 /// What the search has found so far.
@@ -126,31 +142,57 @@ pub fn search(
                 let mut searcher =
                     Searcher::new(position, network, table, Limits::default(), finished);
                 searcher.team = Team::Helper(helper_nodes);
-                searcher.help(number);
+                let mut style = searcher.styled(limits.profile, number);
+                help(&mut *style, number);
+                style.finish();
             });
         }
         let mut searcher = Searcher::new(position, network, table, limits, stop);
         searcher.team = Team::Leader(&helper_nodes);
-        let best = lead(&mut searcher, &moves, report);
+        let mut style = searcher.styled(limits.profile, 0);
+        let best = lead(&mut *style, &moves, report);
         finished.store(true, Relaxed);
+        style.finish();
         best
     });
     (Decision::Play(best.line[0]), best)
 }
 
+/// What a search profile must be able to do.
+trait Style<'a> {
+    fn base(&mut self) -> &mut Searcher<'a>;
+
+    /// Search `depth` moves from the root and return the score. The best line
+    /// is then in `lines[0]`. `previous` is the score of the previous depth.
+    fn root(&mut self, previous: i32, depth: i32) -> i32;
+
+    /// The best move of a depth that was interrupted, if it can be trusted.
+    fn so_far(&mut self) -> Option<(i32, Vec<Move>)> {
+        None
+    }
+
+    /// Called once after the search.
+    fn finish(self: Box<Self>) {}
+}
+
 /// The search of the first core. It alone decides when to stop, and its result
 /// is the answer.
-fn lead(searcher: &mut Searcher, moves: &[Move], report: &mut dyn FnMut(&Report)) -> Report {
-    let limits = searcher.limits;
+fn lead<'a>(style: &mut dyn Style<'a>, moves: &[Move], report: &mut dyn FnMut(&Report)) -> Report {
+    let limits = style.base().limits;
     let nothing = Report { depth: 0, score: 0, nodes: 0, time: Duration::ZERO, line: Vec::new() };
     // If time runs out at once, any legal move is better than none.
     let mut best = Report { line: vec![moves[0]], ..nothing };
     let last_depth = limits.depth.unwrap_or(MAX_PLY as i32 - 1).clamp(1, MAX_PLY as i32 - 1);
     for depth in 1..=last_depth {
-        let score = searcher.root(best.score, depth);
-        if searcher.stopped {
-            break; // this depth is incomplete, so keep the previous result
+        let score = style.root(best.score, depth);
+        if style.base().stopped {
+            // This depth is incomplete, so usually keep the previous result.
+            if let Some((score, line)) = style.so_far() {
+                best = Report { score, line, ..best };
+            }
+            break;
         }
+        let searcher = style.base();
         best = Report {
             depth,
             score,
@@ -172,9 +214,22 @@ fn lead(searcher: &mut Searcher, moves: &[Move], report: &mut dyn FnMut(&Report)
             }
         }
     }
+    let searcher = style.base();
     best.nodes = searcher.all_nodes();
     best.time = searcher.start.elapsed();
     best
+}
+
+/// Fill the shared table until the leader has finished. Every second helper
+/// starts one move deeper, so that they do not all do the same at first.
+fn help<'a>(style: &mut dyn Style<'a>, number: usize) {
+    let mut score = 0;
+    for depth in 1 + (number % 2) as i32..MAX_PLY as i32 {
+        score = style.root(score, depth);
+        if style.base().stopped {
+            break;
+        }
+    }
 }
 
 /// What a core does with the number of positions it has searched.
@@ -245,47 +300,16 @@ impl<'a> Searcher<'a> {
         }
     }
 
-    /// Fill the shared table until the leader has finished. Every second helper
-    /// starts one move deeper, so that they do not all do the same at first.
-    fn help(&mut self, number: usize) {
-        let mut score = 0;
-        for depth in 1 + (number % 2) as i32..MAX_PLY as i32 {
-            score = self.root(score, depth);
-            if self.stopped {
-                break;
-            }
+    /// This searcher with the search of a profile. `number` is 0 for the leader.
+    fn styled(self, profile: Profile, number: usize) -> Box<dyn Style<'a> + 'a> {
+        match profile {
+            Profile::Dojo => Box::new(self),
+            Profile::Yaneuraou => Box::new(yaneuraou::Imitation::new(self, number)),
         }
     }
 
     fn all_nodes(&self) -> u64 {
         self.nodes + self.helper_nodes
-    }
-
-    /// Search from the root. The score is usually close to that of the previous
-    /// depth, and a small window around it lets the search skip more. If the
-    /// score falls outside, search again with a wider window ("aspiration
-    /// windows").
-    fn root(&mut self, previous: i32, depth: i32) -> i32 {
-        self.root_depth = depth;
-        if depth < 5 {
-            return self.node(-INFINITE, INFINITE, depth, 0);
-        }
-        let mut width = 40;
-        let mut alpha = (previous - width).max(-INFINITE);
-        let mut beta = (previous + width).min(INFINITE);
-        loop {
-            let score = self.node(alpha, beta, depth, 0);
-            width *= 3;
-            if self.stopped {
-                return score;
-            } else if score <= alpha && alpha > -INFINITE {
-                alpha = (score - width).max(-INFINITE);
-            } else if score >= beta && beta < INFINITE {
-                beta = (score + width).min(INFINITE);
-            } else {
-                return score;
-            }
-        }
     }
 
     fn play(&mut self, mv: Move) {
@@ -528,7 +552,7 @@ impl<'a> Searcher<'a> {
             Bound::Upper
         };
         let score = score_to_table(best, ply);
-        self.table.put(self.position.key(), Entry { mv, score, depth, bound });
+        self.table.put(self.position.key(), Entry { mv, score, depth, bound, main_line: false });
     }
 
     /// Is this position so good for the side to move that we can stop here? If
@@ -639,6 +663,39 @@ impl<'a> Searcher<'a> {
     }
 }
 
+impl<'a> Style<'a> for Searcher<'a> {
+    fn base(&mut self) -> &mut Searcher<'a> {
+        self
+    }
+
+    /// Search from the root. The score is usually close to that of the previous
+    /// depth, and a small window around it lets the search skip more. If the
+    /// score falls outside, search again with a wider window ("aspiration
+    /// windows").
+    fn root(&mut self, previous: i32, depth: i32) -> i32 {
+        self.root_depth = depth;
+        if depth < 5 {
+            return self.node(-INFINITE, INFINITE, depth, 0);
+        }
+        let mut width = 40;
+        let mut alpha = (previous - width).max(-INFINITE);
+        let mut beta = (previous + width).min(INFINITE);
+        loop {
+            let score = self.node(alpha, beta, depth, 0);
+            width *= 3;
+            if self.stopped {
+                return score;
+            } else if score <= alpha && alpha > -INFINITE {
+                alpha = (score - width).max(-INFINITE);
+            } else if score >= beta && beta < INFINITE {
+                beta = (score + width).min(INFINITE);
+            } else {
+                return score;
+            }
+        }
+    }
+}
+
 /// The score of a known position, if it already answers the question asked by
 /// the window from `alpha` to `beta`.
 fn decisive_score(entry: Entry, alpha: i32, beta: i32, ply: usize) -> Option<i32> {
@@ -647,6 +704,7 @@ fn decisive_score(entry: Entry, alpha: i32, beta: i32, ply: usize) -> Option<i32
         Bound::Exact => true,
         Bound::Lower => score >= beta,
         Bound::Upper => score <= alpha,
+        Bound::Unknown => false,
     };
     decides.then_some(score)
 }
@@ -795,7 +853,7 @@ mod tests {
     #[test]
     fn singular_goals() {
         let mv = Position::start().parse_move("7g7f").unwrap();
-        let entry = Entry { mv, score: 100, depth: 7, bound: Bound::Lower };
+        let entry = Entry { mv, score: 100, depth: 7, bound: Bound::Lower, main_line: false };
         assert_eq!(singular_goal(entry, 10, 1), Some(60));
         assert_eq!(singular_goal(entry, 11, 1), None); // not searched deeply enough
         assert_eq!(singular_goal(Entry { bound: Bound::Upper, ..entry }, 10, 1), None);

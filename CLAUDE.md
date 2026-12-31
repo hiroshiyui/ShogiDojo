@@ -97,7 +97,7 @@ A Shogi engine library in Rust without dependencies, for phones; `dojo_engine/RE
 
 - `types`, `bitboard`, `attacks`, `zobrist`, `position`, `movegen`, `rules`, `sfen` — the rules. Squares are `file * 9 + rank`, as in YaneuraOu.
 - `nnue/` — reads `nn.bin` (K-P and HalfKP). Its feature numbers and integer arithmetic must equal `src/shogi_dojo/nnue/{features,nnue_file}.py`: change them together. `unsafe` is allowed only in `nnue/simd.rs`.
-- `search/` — alpha-beta. **A new search technique stays only if it wins a match against the version without it** (`src/bin/dojo_match.rs`; results in `dojo_engine/README.md`). `usi.rs` and `src/bin/dojo_usi.rs` are the USI program.
+- `search/` — alpha-beta. **A new search technique stays only if it wins a match against the version without it** (`src/bin/dojo_match.rs`; results in `dojo_engine/README.md`). There are two search profiles (USI option `Profile`): `dojo`, our own, in `search/mod.rs`, and `yaneuraou`, an imitation of YaneuraOu, in `search/yaneuraou/`. Keep the second one close to the original and its origin named in `NOTICE.md`. `usi.rs` and `src/bin/dojo_usi.rs` are the USI program.
 
 ## Testing Policy
 

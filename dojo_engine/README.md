@@ -8,8 +8,8 @@ It is meant to play well on a mid-range phone with short thinking times.
 | 1. Rules | done |
 | 2. NNUE evaluation (`nn.bin` from [`train_nnue.py`](../doc/nnue/NNUE_Training.md)) | done |
 | 3. Alpha-beta search and a USI program | done |
-| 4. Stronger search, one tested technique at a time | in progress |
-| 5. Several CPU cores, tests on the phone | planned |
+| 4. Stronger search: two profiles, see below | in progress |
+| 5. Several CPU cores, tests on the phone | done |
 
 The library knows nothing about any app or user interface.
 
@@ -61,6 +61,41 @@ Speed on one core, including move generation (`evaluate nn.bin --speed`,
 quiescence search for captures, a table of known positions, and move ordering.
 To see further, it also skips what is probably useless. Each such technique
 stays only if it wins a match against the version without it.
+
+There are two searches to choose from, with the USI option `Profile`. They share
+everything else: the rules, the network, the table and the threads.
+
+| Profile | What it is |
+|---|---|
+| `dojo` (default) | Our own search, in `src/search/mod.rs`. It grows by one tested technique at a time, and is the easier one to read. |
+| `yaneuraou` | An imitation of the search of [YaneuraOu](https://github.com/yaneurao/YaneuraOu) (やねうら王), in `src/search/yaneuraou/`. It takes over all techniques at once, because they depend on each other. See [NOTICE.md](../NOTICE.md) for its origin. |
+
+First results (2026-12-31, `nnue_kp256.bin`, one core of a PC):
+
+| `yaneuraou` against | Per move | Games | Score |
+|---|---|---|---|
+| `dojo` | 0.2 seconds | 10 | 90% |
+| `dojo`, a second match | 0.2 seconds | 20 | 100% |
+| the real YaneuraOu, same network | 100,000 positions | first 20 | 38% |
+
+The last row compares equal numbers of *positions*. The real YaneuraOu also searches
+about twice as many per second.
+
+To let the profiles play each other, start the same program twice:
+
+```bash
+cargo run --release --bin dojo_match -- \
+    --new target/release/dojo_usi --new-option Profile=yaneuraou \
+    --old target/release/dojo_usi --old-option Profile=dojo \
+    --option EvalFile=../nnue_kp256.bin --go "movetime 200" --games 10
+```
+
+Ten games only show a very large difference. Leave out `--games` for a reliable
+answer.
+
+The profile `yaneuraou` needs about 90 MB of memory more for each thread.
+
+### The techniques of our own profile
 
 Results so far, at 60 ms per move with a K-P network (2026-12-30):
 
@@ -125,6 +160,7 @@ cargo build --release --bin dojo_usi      # target/release/dojo_usi
 | Option | Default | Meaning |
 |---|---|---|
 | `EvalFile` | `nn.bin` | The network |
+| `Profile` | `dojo` | The search: `dojo` or `yaneuraou` |
 | `Threads` | 1 | CPU cores to use |
 | `USI_Hash` | 64 | Size of the table of known positions, in MB |
 | `FV_SCALE` | 16 | Divides the scores: 16 for our networks, 24 for Suisho5's |

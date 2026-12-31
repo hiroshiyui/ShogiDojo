@@ -172,9 +172,29 @@ impl Position {
         found & ours
     }
 
+    /// The rooks, bishops and lances of both sides (also promoted) that attack a
+    /// square from a distance.
+    pub fn sliders_to(&self, square: Square, occupied: Bitboard) -> Bitboard {
+        let of = |kind: Kind| self.by_kind[kind as usize];
+        let lances = |color: Color| {
+            lance_attacks(color.other(), square, occupied) & self.pieces_of(color, Kind::Lance)
+        };
+        bishop_attacks(square, occupied) & (of(Kind::Bishop) | of(Kind::Horse))
+            | rook_attacks(square, occupied) & (of(Kind::Rook) | of(Kind::Dragon))
+            | lances(Color::Black)
+            | lances(Color::White)
+    }
+
     /// Pieces of `color` that may only move along the line to their own king,
     /// because leaving it would expose the king to a sliding piece ("pinned").
     pub fn pinned(&self, color: Color, occupied: Bitboard) -> Bitboard {
+        self.shields(color, occupied) & self.pieces(color)
+    }
+
+    /// Pieces of either side that alone stand between the king of `color` and
+    /// a sliding piece attacking it. One of the king's own side is pinned; one
+    /// of the attacker's side gives check by moving away ("discovered check").
+    pub fn shields(&self, color: Color, occupied: Bitboard) -> Bitboard {
         let king = self.king(color);
         let enemy = color.other();
         let of = |kind: Kind| self.pieces_of(enemy, kind);
@@ -182,14 +202,14 @@ impl Position {
         let snipers = rook_attacks(king, Bitboard::EMPTY) & (of(Kind::Rook) | of(Kind::Dragon))
             | bishop_attacks(king, Bitboard::EMPTY) & (of(Kind::Bishop) | of(Kind::Horse))
             | lance_attacks(color, king, Bitboard::EMPTY) & of(Kind::Lance);
-        let mut pinned = Bitboard::EMPTY;
+        let mut shields = Bitboard::EMPTY;
         for sniper in snipers {
             let blockers = between(king, sniper) & occupied;
             if !blockers.has_many() {
-                pinned |= blockers & self.pieces(color);
+                shields |= blockers;
             }
         }
-        pinned
+        shields
     }
 
     fn put(&mut self, piece: Piece, square: Square) {
