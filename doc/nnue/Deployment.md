@@ -136,18 +136,22 @@ settings, on its two fast cores (2026-12-31):
 |---|---|
 | Tests of the engine | all pass |
 | Same moves and scores as on a PC | yes, in 8 of 8 positions (one thread, 400,000 positions each) |
-| Speed | about 660,000 positions per second in one test position |
-| Speed after 5 minutes without a break | unchanged |
-| Battery temperature during these 5 minutes | from 28.7 to 29.6 °C |
+| Speed | about 660,000 positions per second in three test positions |
+| Speed after 10 minutes without a break | 659,000, at the start 662,000: heat does not slow it down |
+| Battery temperature during these 10 minutes | from 28.7 to 29.9 °C |
 | Memory while thinking | 254 MB |
+| **A whole game against ぴよ将棋 Lv40, both on the phone** | **won by checkmate** after 125 moves |
+
+In that game the engine had 14 seconds per move and used 12.2 on average, because it
+answers at once when it has found a mate. Lv40 used 15.5 by its own clock. A PC only
+passed the moves between the two programs.
 
 **Strength:** with these settings and 9.1 million positions per move, about 14.5
 seconds on this phone, the engine won 10–0 against ぴよ将棋 Lv40. For that match the
 engine ran on a PC, limited to this number of positions; see
 [Search_Techniques.md](Search_Techniques.md#the-same-opponent-with-the-profile-yaneuraou).
 
-**Not tested yet:** whole games with the engine on the phone, the engine inside an
-app, other phones, and the strength with less time per move.
+**Not tested yet:** the engine inside an app, the battery consumption, other phones, and the strength with less time per move.
 
 ## 7. License
 

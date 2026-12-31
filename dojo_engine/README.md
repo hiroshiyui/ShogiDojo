@@ -115,9 +115,9 @@ Ten games only show a very large difference. Leave out `--games` for a reliable
 answer.
 
 The profile `yaneuraou` needs 91 MB of memory more for each thread. On the
-two fast cores of a Nokia G50 it searches 630,000 positions per second (`dojo`:
-846,000) with the first version, and looked 25 and 26 moves ahead in 14.5 seconds in two test positions
-(2026-12-31).
+two fast cores of a Nokia G50 it searches about 660,000 positions per second (first
+version: 630,000; `dojo`: 846,000), and looked 26 moves ahead in 14.5 seconds in two
+test positions (2026-12-31).
 
 ### The techniques of our own profile
 

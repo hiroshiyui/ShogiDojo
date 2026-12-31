@@ -163,7 +163,7 @@ match with equal time, `yaneuraou` scored 98% against `dojo`.
   (534 moves), and 14.5 seconds are what a Nokia G50 needs for our 9.1
   million positions.
 - **The app ran on the phone, and our engine on a PC,** limited to that number of
-  positions.
+  positions. One more game, with the engine on the phone itself, was won as well.
 - **How sure is this?** With ten wins in ten games, the true score is very likely
   above 74% (95% confidence). It says nothing about stronger opponents.
 
