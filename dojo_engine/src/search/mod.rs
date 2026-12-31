@@ -37,11 +37,12 @@
 //!
 //! The other modules: [`policy`] holds the numbers of our own search, [`table`]
 //! remembers positions, [`ordering`] sorts the moves, [`time`] divides the
-//! thinking time.
+//! thinking time, and [`temperature`] sometimes plays a worse move on purpose.
 
 pub mod ordering;
 pub mod policy;
 pub mod table;
+pub mod temperature;
 pub mod time;
 pub mod yaneuraou;
 

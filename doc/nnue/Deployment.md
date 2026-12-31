@@ -83,6 +83,26 @@ use the score in the `Report`: it is for the side to move, and about 100 is a pa
 For weaker levels, lower `nodes` or `time`. We have not measured which value gives
 which strength.
 
+For opponents that vary their play or make human-like mistakes, use
+`search_loosely` instead of `search`:
+
+```rust
+use dojo_engine::search::temperature::{Dice, search_loosely};
+
+let mut dice = Dice::random(); // or `Dice::from_seed(7)` to repeat a game
+let (decision, report) = search_loosely(
+    &position, &network, &table, limits, 0.6, &mut dice, &stop, &mut |_| (),
+);
+```
+
+`0.6` is the temperature in pawns: a move that is this much worse than the best is
+played about a third as often. At 0 it is the same as `search`. Half of the time or
+of the `nodes` goes into rating the other moves, so also a very small temperature
+makes the engine clearly weaker.
+
+Write `..Limits::default()` at the end of your `Limits { ... }`, as in section 2.
+Then your app still compiles when `Limits` gets a new field.
+
 ### Memory
 
 With these settings, the engine uses **about 254 MB while it plays**, also between its

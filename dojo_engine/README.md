@@ -200,10 +200,26 @@ cargo build --release --bin dojo_usi      # target/release/dojo_usi
 | `EvalFile` | `nn.bin` | The network |
 | `Profile` | `dojo` | The search: `dojo` or `yaneuraou` |
 | `Policy` | (empty) | Other numbers for the profile `dojo`, such as `window=25,late_after=4` |
+| `TemperaturePercent` | 0 | 0 plays the best move; above 0, also worse moves, see below |
 | `Threads` | 1 | CPU cores to use |
 | `USI_Hash` | 64 | Size of the table of known positions, in MB |
 | `FV_SCALE` | 16 | Divides the scores: 16 for our networks, 24 for Suisho5's |
 | `NetworkDelay` | 100 | Milliseconds of each move kept back for delays |
+
+**Playing loosely.** With `TemperaturePercent` 60, the temperature is 0.6 pawns: a
+move that is 0.6 pawns worse than the best is played about a third as often. This
+gives variety, and weaker opponents for people. It works with both profiles;
+[`src/search/temperature.rs`](src/search/temperature.rs) explains how. Half of the
+thinking time then goes into rating the other moves, so even a tiny temperature
+costs strength. Against itself at temperature 0, with 4,000 positions per move and
+the profile `yaneuraou` (2027-01-01, only about 40 games each):
+
+| | Score |
+|---|---|
+| Half of the positions, temperature 0 | 15% |
+| Temperature 0.01 | 18% |
+| Temperature 0.2 | 12% |
+| Temperature 0.6 (before other moves got a handicap of 10 points) | 0% |
 
 On one core of the Nokia G50 it searches 400,000 to 500,000 positions per second.
 In two test positions it looked 17 and 21 moves ahead within 7 seconds
