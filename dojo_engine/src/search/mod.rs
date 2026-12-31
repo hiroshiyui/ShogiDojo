@@ -315,6 +315,7 @@ impl<'a> Searcher<'a> {
     fn play(&mut self, mv: Move) {
         self.evaluator.play(&self.position, mv);
         self.position.play(mv);
+        self.table.prepare(self.position.key());
     }
 
     fn undo(&mut self) {
@@ -324,6 +325,14 @@ impl<'a> Searcher<'a> {
 
     fn evaluate(&mut self) -> i32 {
         self.evaluator.evaluate(&self.position).clamp(-MAX_EVALUATION, MAX_EVALUATION)
+    }
+
+    /// Like `evaluate`, but the table often knows the answer already.
+    fn evaluate_known(&mut self, known: Option<Entry>) -> i32 {
+        match known {
+            Some(entry) if entry.evaluation != NO_EVALUATION => entry.evaluation,
+            _ => self.evaluate(),
+        }
     }
 
     /// Count a position, and check now and then whether to stop.
@@ -410,7 +419,7 @@ impl<'a> Searcher<'a> {
 
         // Here, a wrong guess does little harm, so guessing is allowed.
         let guess = self.selective && only_testing && !in_check && !root;
-        let evaluation = if in_check { -INFINITE } else { self.evaluate() };
+        let evaluation = if in_check { -INFINITE } else { self.evaluate_known(known) };
         self.evaluations[ply] = evaluation;
         // Is our position better than at our last turn? Then things go our way
         // and a good result is likely. Otherwise, late moves deserve less time.
@@ -528,7 +537,7 @@ impl<'a> Searcher<'a> {
             // Without any other move, nothing reaches the goal.
             return if best_move == Move::NONE { old_alpha } else { best };
         }
-        self.store(best_move, best, depth, old_alpha, beta, ply);
+        self.store(best_move, best, depth, old_alpha, beta, evaluation, ply);
         best
     }
 
@@ -542,8 +551,19 @@ impl<'a> Searcher<'a> {
         score
     }
 
-    /// Remember the result of searching this position with this window.
-    fn store(&self, mv: Move, best: i32, depth: i32, alpha: i32, beta: i32, ply: usize) {
+    /// Remember the result of searching this position with this window, and its
+    /// evaluation (`-INFINITE` when in check).
+    #[allow(clippy::too_many_arguments)]
+    fn store(
+        &self,
+        mv: Move,
+        best: i32,
+        depth: i32,
+        alpha: i32,
+        beta: i32,
+        evaluation: i32,
+        ply: usize,
+    ) {
         let bound = if best >= beta {
             Bound::Lower
         } else if best > alpha {
@@ -552,7 +572,8 @@ impl<'a> Searcher<'a> {
             Bound::Upper
         };
         let score = score_to_table(best, ply);
-        let entry = Entry { mv, score, depth, bound, main_line: false, evaluation: NO_EVALUATION };
+        let evaluation = if evaluation == -INFINITE { NO_EVALUATION } else { evaluation };
+        let entry = Entry { mv, score, depth, bound, main_line: false, evaluation };
         self.table.put(self.position.key(), entry);
     }
 
@@ -612,9 +633,11 @@ impl<'a> Searcher<'a> {
         // When in check, all moves must be tried, and passing is no option.
         let in_check = self.position.in_check();
         let mut best = -MATE + ply as i32;
+        let mut evaluation = -INFINITE;
         if !in_check {
             // The player need not capture, so the score is at least this.
-            best = self.evaluate();
+            evaluation = self.evaluate_known(known);
+            best = evaluation;
             if best >= beta {
                 return best;
             }
@@ -650,7 +673,7 @@ impl<'a> Searcher<'a> {
             }
         }
         if self.selective {
-            self.store(best_move, best, 0, old_alpha, beta, ply);
+            self.store(best_move, best, 0, old_alpha, beta, evaluation, ply);
         }
         best
     }
@@ -815,6 +838,27 @@ mod tests {
         assert!(!is_improving(-INFINITE, 80)); // in check before
         assert_eq!(reduction(10, 20, 0, false), reduction(10, 20, 0, true) + 1);
         assert_eq!(reduction(3, 90, 0, false), 1); // still searches one move
+    }
+
+    #[test]
+    fn the_table_keeps_the_evaluation() {
+        let network = Network::from_bytes(&common::random_file(FeatureSet::Kp)).unwrap();
+        let (stop, table) = (AtomicBool::new(false), Table::new(1));
+        let start = Position::start();
+        // In the second position, the side to move is in check: no evaluation.
+        let in_check = "4k4/9/9/9/4R4/9/9/9/4K4 w - 1".parse().unwrap();
+        for (position, evaluated) in [(start, true), (in_check, false)] {
+            let mut searcher = Searcher::new(&position, &network, &table, Limits::default(), &stop);
+            searcher.node(-INFINITE, INFINITE, 2, 1);
+            let entry = table.get(position.key()).unwrap();
+            let expected = if evaluated { searcher.evaluate() } else { NO_EVALUATION };
+            assert_eq!(entry.evaluation, expected);
+            if evaluated {
+                // A stored evaluation is used, without asking the network again.
+                let entry = Entry { evaluation: 123, ..entry };
+                assert_eq!(searcher.evaluate_known(Some(entry)), 123);
+            }
+        }
     }
 
     #[test]

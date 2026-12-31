@@ -36,8 +36,8 @@ pub struct Entry {
     /// Was the position ever part of the best line, or close to it? Only the
     /// profile `yaneuraou` uses this.
     pub main_line: bool,
-    /// What the network says about the position, or [`NO_EVALUATION`]. Also
-    /// only for the profile `yaneuraou`, which saves much work this way.
+    /// What the network says about the position, or [`NO_EVALUATION`]. Keeping
+    /// it saves much work.
     pub evaluation: i32,
 }
 
