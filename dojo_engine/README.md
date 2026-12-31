@@ -75,11 +75,13 @@ First results (2026-12-31, `nnue_kp256.bin`, one core of a PC):
 | `yaneuraou` against | Per move | Games | Score |
 |---|---|---|---|
 | `dojo` | 0.2 seconds | 10 | 90% |
-| `dojo`, a second match | 0.2 seconds | 20 | 100% |
-| the real YaneuraOu, same network | 100,000 positions | first 20 | 38% |
+| `dojo`, a second match | 0.2 seconds | 42 | 98% |
+| the real YaneuraOu, same network | 100,000 positions | 200 | 45.0%, Elo -35 (-82 to +11) |
 
-The last row compares equal numbers of *positions*. The real YaneuraOu also searches
-about twice as many per second.
+The last row compares equal numbers of *positions*: the imitation is
+then close to the original, but probably a little weaker. The real YaneuraOu also
+searches about twice as many per second, so with equal *time* the gap must be
+larger; we have not measured that yet.
 
 To let the profiles play each other, start the same program twice:
 
@@ -93,7 +95,10 @@ cargo run --release --bin dojo_match -- \
 Ten games only show a very large difference. Leave out `--games` for a reliable
 answer.
 
-The profile `yaneuraou` needs about 90 MB of memory more for each thread.
+The profile `yaneuraou` needs about 90 MB of memory more for each thread. On the
+two fast cores of a Nokia G50 it searches 630,000 positions per second (`dojo`:
+846,000) and looked 25 and 26 moves ahead in 14.5 seconds in two test positions
+(2026-12-31).
 
 ### The techniques of our own profile
 

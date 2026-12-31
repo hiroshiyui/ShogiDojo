@@ -44,7 +44,8 @@ runner)
     name=$(basename "$1")
     adb push "$1" $folder/ >/dev/null
     shift
-    adb shell "cd $folder && taskset $cpus ./$name $*; code=\$?; rm $name; exit \$code"
+    # Two tests at a time: more would only wait for the cores and fill the memory.
+    adb shell "cd $folder && RUST_TEST_THREADS=2 taskset $cpus ./$name $*; code=\$?; rm $name; exit \$code"
     ;;
 run)
     shift

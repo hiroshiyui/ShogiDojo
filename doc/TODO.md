@@ -56,7 +56,8 @@ Bonanza" below).
   - [ ] Stronger search, one tested technique at a time: results in
     `dojo_engine/README.md`, next steps in `doc/nnue/Search_Techniques.md`
   - [x] A second search profile that imitates YaneuraOu (2026-12-31), to compare
-    with our own and learn from; not measured on a phone yet
+    with our own and learn from: with equal positions it scores 45% against
+    the original
   - [x] Main training run on 4 billion positions (2026-12-31): the network is
     `nnue_kp256.bin`, results in `doc/nnue/NNUE_Training.md`
   - [x] Use several CPU cores (2026-12-31): +200 Elo with 4 cores on a PC;
