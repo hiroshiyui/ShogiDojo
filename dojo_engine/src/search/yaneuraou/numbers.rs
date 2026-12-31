@@ -7,6 +7,10 @@
 use crate::search::policy::Policy;
 
 pub const NUMBERS: Policy = Policy {
+    // No randomness.
+    temperature: 0,
+    random_effort: 50,
+
     behind_base: 502,
     behind_per_depth: 306,
     ahead_max_depth: 14,

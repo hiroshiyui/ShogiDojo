@@ -73,7 +73,7 @@ the rules, the network, the table and the threads.
 | Profile | What it is |
 |---|---|
 | `yaneuraou` | An imitation of the search of [YaneuraOu](https://github.com/yaneurao/YaneuraOu) (やねうら王), in `src/search/yaneuraou/`. It takes over all techniques at once, because they depend on each other. See [NOTICE.md](../NOTICE.md) for its origin. Its numbers stay as they are. |
-| `dojo` (default) | The same search with **our own numbers**, in `src/search/policy.rs`. It started on 2027-01-01 with the numbers of `yaneuraou`, so as strong as that, and becomes our own with every number that we change. |
+| `dojo` (default) | The same search with **our own numbers**, in `src/search/policy.rs`, and with some randomness: it should play like a human, not like a machine. It started on 2027-01-01 with the numbers of `yaneuraou`, and becomes our own with every number that we change. |
 | `simple` | Our first search, in `src/search/mod.rs`. Much weaker, but the easiest to read: start here. |
 
 **Names in older results:** until 2027-01-01, `simple` was called `dojo`. We have
@@ -198,11 +198,14 @@ are in `src/search/simple_policy.rs`):
 ```bash
 cargo run --release --bin dojo_match -- \
     --new target/release/dojo_usi --old target/release/dojo_usi \
+    --option TemperaturePercent=0 \
     --new-option Policy=futility_per_move=100,late_moves_base=4 \
     --option EvalFile=/path/to/nn.bin --jobs 4
 ```
 
-If the new number wins, make it the default in `policy.rs`. A mistyped name stops
+`TemperaturePercent=0` switches off the randomness of `dojo`, so that the better
+number wins and not the better luck. If the new number wins, make it the default in
+`policy.rs`. A mistyped name stops
 the match with an error.
 
 The openings are 1,000 balanced positions from Floodgate games
@@ -222,26 +225,37 @@ cargo build --release --bin dojo_usi      # target/release/dojo_usi
 | `EvalFile` | `nn.bin` | The network |
 | `Profile` | `dojo` | The search: `dojo`, `yaneuraou` or `simple` |
 | `Policy` | (empty) | Other numbers for the profile `dojo` or `simple`, such as `window=8,late_moves_base=4` |
-| `TemperaturePercent` | 0 | 0 plays the best move; above 0, also worse moves, see below |
+| `TemperaturePercent` | -1 | 0 plays the best move; above 0, also worse moves; -1 is up to the profile, see below |
 | `Threads` | 1 | CPU cores to use |
 | `USI_Hash` | 64 | Size of the table of known positions, in MB |
 | `FV_SCALE` | 16 | Divides the scores: 16 for our networks, 24 for Suisho5's |
 | `NetworkDelay` | 100 | Milliseconds of each move kept back for delays |
 
-**Playing loosely.** With `TemperaturePercent` 60, the temperature is 0.6 pawns: a
-move that is 0.6 pawns worse than the best is played about a third as often. This
-gives variety, and weaker opponents for people. It works with both profiles;
-[`src/search/temperature.rs`](src/search/temperature.rs) explains how. Half of the
-thinking time then goes into rating the other moves, so even a tiny temperature
-costs strength. Against itself at temperature 0, with 4,000 positions per move and
-the profile `yaneuraou` (2027-01-01, only about 40 games each):
+**Playing like a human.** An engine that always plays the best move plays the same
+game again and again. `dojo` has some randomness of its own: its temperature is 0.2
+pawns, so a move that is 0.2 pawns worse than the best is played about a third as
+often. In 20 tries from the start position it opened with three or four different moves,
+`yaneuraou` always with the same one. Before it plays another move than the best, it
+takes a second, deeper look, so that it varies its play without silly mistakes.
+[`src/search/temperature.rs`](src/search/temperature.rs) explains how.
 
-| | Score |
-|---|---|
-| Half of the positions, temperature 0 | 15% |
-| Temperature 0.01 | 18% |
-| Temperature 0.2 | 12% |
-| Temperature 0.6 (before other moves got a handicap of 10 points) | 0% |
+- To make `dojo` looser or stricter, change `temperature` in `src/search/policy.rs`.
+- `TemperaturePercent` sets it for any profile: 0 always plays the best move, and 60
+  means 0.6 pawns. The default, -1, leaves it to the profile.
+
+The price is strength. Against `yaneuraou`, with 50,000 positions per move
+(2027-01-01):
+
+| | Games | Score |
+|---|---|---|
+| Same numbers, no randomness, but a quarter fewer positions | 120 | 32% |
+| `dojo` with a temperature of 0.01: practically always the best move | 222 | 35% |
+| **`dojo` as it is, temperature 0.2** | 122 | 25% |
+| The same without the second look | 42 | 17% |
+
+So a good part of the price is only the quarter of the search that `dojo` spends on
+the other moves. The rows are not all from the same version of the program, but we
+saw no difference between those versions.
 
 On one core of the Nokia G50 it searches 400,000 to 500,000 positions per second.
 In two test positions it looked 17 and 21 moves ahead within 7 seconds

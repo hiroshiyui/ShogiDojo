@@ -38,8 +38,9 @@
 //! original numbers, and [`Profile::Dojo`] with our own.
 //!
 //! The other modules: [`policy`] holds the numbers of `dojo` and
-//! [`simple_policy`] those of the first search, [`table`] remembers positions, [`ordering`] sorts the moves, [`time`] divides the
-//! thinking time, and [`temperature`] sometimes plays a worse move on purpose.
+//! [`simple_policy`] those of the first search, [`table`] remembers positions,
+//! [`ordering`] sorts the moves, [`time`] divides the thinking time, and
+//! [`temperature`] sometimes plays a worse move on purpose, as `dojo` does.
 
 pub mod ordering;
 pub mod policy;
@@ -103,6 +104,25 @@ pub struct Limits {
     pub policy: Policy,
     /// The numbers of the profile `simple`.
     pub simple: SimplePolicy,
+}
+
+impl Limits {
+    /// How loosely the profile plays by itself, in pawns, for
+    /// [`temperature::search_loosely`]. Only `dojo` has some randomness.
+    pub fn temperature(&self) -> f64 {
+        match self.profile {
+            Profile::Dojo => self.policy.temperature as f64 / 100.0,
+            Profile::Yaneuraou | Profile::Simple => 0.0,
+        }
+    }
+
+    /// The part of the effort that goes into rating the other moves, in percent.
+    fn random_effort(&self) -> u32 {
+        match self.profile {
+            Profile::Dojo => self.policy.random_effort as u32,
+            Profile::Yaneuraou | Profile::Simple => 50,
+        }
+    }
 }
 
 /// What the search has found so far.

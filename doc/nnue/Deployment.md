@@ -97,8 +97,12 @@ let (decision, report) = search_loosely(
 
 `0.6` is the temperature in pawns: a move that is this much worse than the best is
 played about a third as often. At 0 it is the same as `search`. Half of the time or
-of the `nodes` goes into rating the other moves, so also a very small temperature
-makes the engine clearly weaker.
+of the `nodes` goes into the other moves (a quarter with `Profile::Dojo`), so also a
+very small temperature makes the engine weaker.
+
+The profile `dojo` is meant to play like a human and has a temperature of its own.
+Pass `limits.temperature()` to use it; for the other profiles this is 0. Plain
+`search` never plays loosely, whatever the profile.
 
 Write `..Limits::default()` at the end of your `Limits { ... }`, as in section 2.
 Then your app still compiles when `Limits` gets a new field.

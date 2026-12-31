@@ -24,6 +24,7 @@ fn plays_a_match() {
             .args(["--new", engine, "--old", engine, "--games", "4", "--jobs", "2"])
             .args(["--go", "nodes 50", "--option", "USI_Hash=1"])
             .args(["--option", &format!("EvalFile={file}")])
+            .args(["--option", "TemperaturePercent=0"])
             .output()
             .unwrap()
     };

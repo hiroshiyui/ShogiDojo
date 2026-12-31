@@ -7,7 +7,7 @@
 //! numbers, and each profile has its own:
 //!
 //! - `yaneuraou`: those of YaneuraOu, in `search/yaneuraou/numbers.rs`. They stay.
-//! - `dojo`: the ones here. On 2027-01-01 they began as a copy of the others, so
+//! - `dojo`: the ones here, and some randomness (`temperature`). On 2027-01-01 they began as a copy of the others, so
 //!   that `dojo` was equally strong from the start. Every number that we change,
 //!   because another one won a match, makes it more our own.
 //!
@@ -18,8 +18,12 @@
 //!
 //! ```text
 //! dojo_match --new dojo_usi --old dojo_usi --option EvalFile=nn.bin \
+//!     --option TemperaturePercent=0 \
 //!     --new-option Policy=futility_per_move=100,late_moves_base=4
 //! ```
+//!
+//! `TemperaturePercent=0` switches off the randomness for the match, so that the
+//! better number wins and not the better luck.
 //!
 //! If the new number wins, write it here as the default, and note the match in
 //! `README.md`.
@@ -106,6 +110,17 @@ pub(super) use numbers;
 numbers! {
     /// The numbers of the profile `dojo`. `Policy::default()` is what it plays with.
     Policy {
+        // ---- Playing with some randomness: what makes `dojo` different ----
+
+        /// How loosely `dojo` plays, in hundredths of a pawn: a move that is this
+        /// much worse than the best is played about a third as often. 0: always the
+        /// best move. See [`super::temperature`]. Set it to 0 to compare other
+        /// numbers, because it costs strength.
+        temperature: 20 in 0..=200;
+        /// This many percent of the thinking time go into the other moves. Lower:
+        /// the best move is searched better, but the others may hide a mistake.
+        random_effort: 25 in 5..=75;
+
         // ---- Positions that are already decided, or nearly ----
 
         /// Far behind, only captures can help ("razoring"). Look at nothing else if we

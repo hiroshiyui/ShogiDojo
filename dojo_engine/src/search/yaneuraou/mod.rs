@@ -10,7 +10,8 @@
 //!
 //! ## Why a second search?
 //!
-//! Our first search (`super::Searcher::node`, the profile `simple`) grew one tested technique at a time.
+//! Our first search (`super::Searcher::node`, the profile `simple`) grew one
+//! tested technique at a time.
 //! YaneuraOu's techniques depend on each other: it can shorten moves boldly,
 //! because its move order is good, and because it looks again when a shortened
 //! move turns out well. Tested one by one, some of them would look useless. So

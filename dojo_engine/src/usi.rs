@@ -34,8 +34,9 @@ pub struct Engine<W: Write + Send + 'static> {
     /// The numbers to play with. Read from `policy` when the engine gets ready,
     /// because only then the profile is certain.
     numbers: (Policy, SimplePolicy),
-    /// How loosely to play, in hundredths of a pawn; 0 is the best move.
-    temperature: usize,
+    /// How loosely to play, in hundredths of a pawn; 0 is the best move, and
+    /// `None` leaves it to the profile.
+    temperature: Option<usize>,
     /// Time kept back for delays between the app and the engine.
     margin: Duration,
     /// Loaded at `isready`, which is when an app expects to wait.
@@ -56,7 +57,7 @@ impl<W: Write + Send + 'static> Engine<W> {
             profile: Profile::default(),
             policy: String::new(),
             numbers: Default::default(),
-            temperature: 0,
+            temperature: None,
             margin: Duration::from_millis(100),
             ready: None,
             stop: Arc::new(AtomicBool::new(false)),
@@ -94,7 +95,7 @@ impl<W: Write + Send + 'static> Engine<W> {
                     "option name Profile type combo default dojo var dojo var yaneuraou var simple",
                 );
                 self.say("option name Policy type string default <empty>");
-                self.say("option name TemperaturePercent type spin default 0 min 0 max 200");
+                self.say("option name TemperaturePercent type spin default -1 min -1 max 200");
                 self.say("option name EvalFile type filename default nn.bin");
                 self.say("option name FV_SCALE type spin default 16 min 1 max 128");
                 self.say("option name NetworkDelay type spin default 100 min 0 max 10000");
@@ -143,7 +144,7 @@ impl<W: Write + Send + 'static> Engine<W> {
                 return Ok(()); // takes effect with the next search
             }
             "TemperaturePercent" => {
-                self.temperature = number(0, 200)?;
+                self.temperature = if value.trim() == "-1" { None } else { Some(number(0, 200)?) };
                 return Ok(());
             }
             "Profile" => {
@@ -210,7 +211,10 @@ impl<W: Write + Send + 'static> Engine<W> {
         let (network, table) = self.ready.clone().expect("just loaded");
         let position = self.position.clone();
         let output = self.output.clone();
-        let temperature = self.temperature as f64 / 100.0;
+        let temperature = match self.temperature {
+            Some(percent) => percent as f64 / 100.0,
+            None => limits.temperature(),
+        };
         self.stop = Arc::new(AtomicBool::new(false));
         let stop = self.stop.clone();
         self.thinking = Some(std::thread::spawn(move || {
@@ -344,10 +348,12 @@ mod tests {
     #[test]
     fn takes_the_temperature() {
         let mut engine = Engine::new(Vec::new());
-        assert_eq!(engine.temperature, 0);
+        assert_eq!(engine.temperature, None); // up to the profile
         engine.handle("setoption name TemperaturePercent value 60").unwrap();
         assert!(engine.handle("setoption name TemperaturePercent value 201").is_err());
-        assert_eq!(engine.temperature, 60);
+        assert_eq!(engine.temperature, Some(60));
+        engine.handle("setoption name TemperaturePercent value -1").unwrap();
+        assert_eq!(engine.temperature, None);
     }
 
     #[test]

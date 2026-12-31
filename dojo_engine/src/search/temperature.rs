@@ -14,6 +14,9 @@
 //! | a pawn | 0.007 | 0.14 | 0.37 |
 //! | three pawns | 0.0000003 | 0.002 | 0.05 |
 //!
+//! The profile `dojo` has a temperature of its own, a number in [`super::policy`]:
+//! `limits.temperature()` gives it. For the other profiles, it is 0.
+//!
 //! It means the same as in our app SeiShinGakuen_ShougiBu, where this comes from.
 //!
 //! ## How to know how good the other moves are
@@ -21,12 +24,17 @@
 //! Alpha-beta is fast because it only proves that the other moves are *not
 //! better*. It does not know how much worse they are. So we ask again:
 //!
-//! 1. Half of the time finds the best move, as always.
+//! 1. A part of the time finds the best move, as always: half of it, or more for
+//!    `dojo` (see `random_effort` in its policy).
 //! 2. A quick look at every other move: play it, and follow the captures until
 //!    the position is quiet. The first search, `simple`, does this for all
 //!    profiles. This takes a few dozen positions per move.
-//! 3. The other half of the time goes to the most promising of them, with a
-//!    search of its own for each.
+//! 3. Half of the remaining time goes to the most promising of them, with a
+//!    short search of its own for each. Then the move is drawn.
+//! 4. Short searches overlook things. If another move than the best was drawn,
+//!    the rest of the time takes a second, deeper look at it. The worse it turns
+//!    out compared with the first impression, the more likely we drop it and play
+//!    the best move after all.
 
 use super::time::Budget;
 use super::{Decision, INFINITE, Limits, MATE, MATE_LIMIT, Report, Searcher, Table, search};
@@ -37,7 +45,7 @@ use crate::rules::outcome;
 use crate::types::Move;
 use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Choose among this many of the best moves. Without a limit, dozens of
 /// pointless moves would together become a likely choice.
@@ -105,30 +113,42 @@ pub fn search_loosely(
         return search(position, network, table, limits, stop, report);
     }
     let start = Instant::now();
-    let (decision, best) = search(position, network, table, half(limits), stop, report);
+    let (decision, best) = search(position, network, table, for_best(limits), stop, report);
     // Nothing to choose if we resign or declare a win.
     let Decision::Play(best_move) = decision else { return (decision, best) };
     let mut nodes = best.nodes;
     let mut rated = rate(position, network, limits, best_move, stop, &mut nodes);
     rated.truncate(CANDIDATES - 1);
-    let share = part(limits, rated.len());
     let mut position = position.clone();
-    for (mv, score) in &mut rated {
-        position.play(*mv);
+    // The score of a move by a search of its own, or `known` if we cannot do better.
+    let mut look = |mv: Move, known: i32, limits: Limits| {
+        position.play(mv);
+        let mut score = known;
         // If the move ends the game, the quick look has seen it already.
         if outcome(&position).is_none() {
-            let (_, reply) = search(&position, network, table, share, stop, &mut |_| ());
+            let (_, reply) = search(&position, network, table, limits, stop, &mut |_| ());
             nodes += reply.nodes;
-            // If not even depth 1 was completed, the quick look knows better.
+            // If not even depth 1 was completed, we know more already.
             if reply.depth > 0 {
-                *score = seen_from_before(-reply.score);
+                score = seen_from_before(-reply.score);
             }
         }
         position.undo();
-        *score = limited(*score, best.score);
+        limited(score, best.score)
+    };
+    let share = for_each(limits, rated.len());
+    for (mv, score) in &mut rated {
+        *score = look(*mv, *score, share);
     }
     rated.insert(0, (best_move, best.score));
-    let (mv, score) = rated[choose(&rated, temperature, dice)];
+    let (mut mv, mut score) = rated[choose(&rated, temperature, dice)];
+    if mv != best_move {
+        let first_impression = score;
+        score = look(mv, score, for_each(limits, 1));
+        if !still_good(first_impression, score, temperature, dice) {
+            (mv, score) = (best_move, best.score);
+        }
+    }
     let nodes_and_time = Report { nodes, time: start.elapsed(), ..best };
     if mv == best_move {
         return (decision, nodes_and_time);
@@ -170,21 +190,31 @@ fn rate(
     rated
 }
 
-/// Half of the limits, for the best move.
-fn half(limits: Limits) -> Limits {
-    let time = limits.time.map(|time| Budget { soft: time.soft / 2, hard: time.hard / 2 });
-    Limits { nodes: limits.nodes.map(|nodes| (nodes / 2).max(1)), time, ..limits }
+/// So many percent of the limits.
+fn percent(limits: Limits, percent: u32) -> Limits {
+    let part = |time: Duration| time * percent / 100;
+    Limits {
+        nodes: limits.nodes.map(|nodes| (nodes.saturating_mul(percent as u64) / 100).max(1)),
+        time: limits.time.map(|time| Budget { soft: part(time.soft), hard: part(time.hard) }),
+        ..limits
+    }
 }
 
-/// The share of one of `count` moves in the other half. The move itself is
+/// The part for the best move.
+fn for_best(limits: Limits) -> Limits {
+    percent(limits, 100 - limits.random_effort())
+}
+
+/// The share of one of `count` other moves in half of the rest. The other half is
+/// for the second look, where `count` is 1. The move itself is
 /// played already, so one move less is left to search.
-fn part(limits: Limits, count: usize) -> Limits {
-    let limits = half(limits);
+fn for_each(limits: Limits, count: usize) -> Limits {
+    let limits = percent(limits, limits.random_effort());
     let count = count.max(1) as u32;
     Limits {
         depth: limits.depth.map(|depth| (depth - 1).max(1)),
-        nodes: limits.nodes.map(|nodes| (nodes / count as u64).max(1)),
-        time: limits.time.map(|time| Budget::fixed(time.soft / count)),
+        nodes: limits.nodes.map(|nodes| (nodes / 2 / count as u64).max(1)),
+        time: limits.time.map(|time| Budget::fixed(time.soft / 2 / count)),
         ..limits
     }
 }
@@ -211,6 +241,13 @@ fn choose(rated: &[(Move, i32)], temperature: f64, dice: &mut Dice) -> usize {
         }
     }
     0
+}
+
+/// Do we still play a move after the second look? The chance shrinks in the same
+/// way as the chance to draw the move would have, had we known this at once.
+fn still_good(first: i32, second: i32, temperature: f64, dice: &mut Dice) -> bool {
+    let weights = weights(&[(Move::NONE, first), (Move::NONE, second)], temperature);
+    dice.roll() < weights[1]
 }
 
 /// How likely each move is, compared with the first.
@@ -270,6 +307,18 @@ mod tests {
         let mut dice = Dice::from_seed(1);
         let second = (0..10_000).filter(|_| choose(&rated, 1.0, &mut dice) == 1).count();
         assert!((2_500..2_900).contains(&second), "{second}"); // 0.37 / 1.37 = 27%
+    }
+
+    #[test]
+    fn drops_a_move_that_turns_out_bad() {
+        let mut dice = Dice::from_seed(2);
+        let mut kept = |first, second| {
+            (0..1_000).filter(|_| still_good(first, second, 0.5, &mut dice)).count()
+        };
+        assert_eq!(kept(50, 50), 1_000); // as expected
+        assert_eq!(kept(50, 80), 1_000); // even better
+        assert!((300..440).contains(&kept(50, 0))); // half a pawn worse: 37%
+        assert_eq!(kept(50, -900), 0); // a blunder
     }
 
     #[test]
@@ -353,15 +402,32 @@ mod tests {
     }
 
     #[test]
+    fn only_dojo_is_random_by_itself() {
+        let own = |profile| Limits { profile, ..Limits::default() }.temperature();
+        assert!(own(Profile::Dojo) > 0.0);
+        assert_eq!((own(Profile::Yaneuraou), own(Profile::Simple)), (0.0, 0.0));
+        let policy = "temperature=60".parse().unwrap();
+        assert_eq!(Limits { policy, ..Limits::default() }.temperature(), 0.6);
+    }
+
+    #[test]
     fn divides_the_limits() {
-        use std::time::Duration;
         let time = Budget { soft: Duration::from_secs(4), hard: Duration::from_secs(8) };
         let limits =
             Limits { depth: Some(6), nodes: Some(8_000), time: Some(time), ..Limits::default() };
-        let (first, each) = (half(limits), part(limits, 4));
-        assert_eq!((first.depth, first.nodes), (Some(6), Some(4_000)));
-        assert_eq!((each.depth, each.nodes), (Some(5), Some(1_000)));
-        // All together, never longer than the hard limit.
-        assert!(first.time.unwrap().hard + 4 * each.time.unwrap().hard <= time.hard);
+        // For the best move, and for each of four others.
+        let policy = crate::search::policy::Policy { random_effort: 20, ..Default::default() };
+        let cases = [(Profile::Yaneuraou, 4_000, 500), (Profile::Dojo, 6_400, 200)];
+        for (profile, best, other) in cases {
+            let limits = Limits { profile, policy, ..limits };
+            let (first, each) = (for_best(limits), for_each(limits, 4));
+            let second_look = for_each(limits, 1);
+            assert_eq!(second_look.nodes, Some(4 * other));
+            assert_eq!((first.depth, first.nodes), (Some(6), Some(best)));
+            assert_eq!((each.depth, each.nodes), (Some(5), Some(other)));
+            // All together, never longer than the hard limit.
+            let times = [first, each, each, each, each, second_look].map(|l| l.time.unwrap().hard);
+            assert!(times.iter().sum::<Duration>() <= time.hard);
+        }
     }
 }
