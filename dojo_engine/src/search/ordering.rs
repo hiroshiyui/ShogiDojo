@@ -15,7 +15,7 @@ use crate::movegen::{MoveList, allowed_squares, promotion_zone};
 use crate::position::Position;
 use crate::types::{Color, Kind, Move};
 
-use super::policy::Policy;
+use super::simple_policy::SimplePolicy;
 
 /// Rough values of the pieces, used only to sort moves.
 pub fn value(kind: Kind) -> i32 {
@@ -118,13 +118,13 @@ pub struct History {
     /// Two killers for each distance from the root.
     killers: Vec<[Move; 2]>,
     /// How much to learn from a success, and what else to prefer.
-    policy: Policy,
+    policy: SimplePolicy,
 }
 
 const HISTORY_LIMIT: i32 = 1 << 14;
 
 impl History {
-    pub fn new(max_ply: usize, policy: Policy) -> History {
+    pub fn new(max_ply: usize, policy: SimplePolicy) -> History {
         History {
             scores: Box::new([[[0; 81]; Kind::COUNT]; 2]),
             killers: vec![[Move::NONE; 2]; max_ply],
@@ -250,7 +250,7 @@ mod tests {
     fn history_remembers_good_and_bad_moves() {
         let position = Position::start();
         let [good, bad, other] = ["2g2f", "9g9f", "7g7f"].map(|m| position.parse_move(m).unwrap());
-        let mut history = History::new(4, Policy::default());
+        let mut history = History::new(4, SimplePolicy::default());
         history.reward(&position, good, &[bad], 5, 0);
         assert_eq!(history.score(&position, good), 750);
         assert_eq!(history.score(&position, bad), -750);

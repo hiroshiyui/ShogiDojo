@@ -222,14 +222,14 @@ one core of a PC (2026-12-31):
 
 | Search profile | Per move | Games | Score of HalfKP | Elo (95% interval) |
 |---|---|---|---|---|
-| `dojo` | 60 ms | 304 | 61.2% | +79 (+37 to +123) |
-| `dojo` | 500 ms | 88 | 65.9% | +115 (+43 to +197) |
+| `simple` | 60 ms | 304 | 61.2% | +79 (+37 to +123) |
+| `simple` | 500 ms | 88 | 65.9% | +115 (+43 to +197) |
 | `yaneuraou` | 500 ms | 130 | 61.9% | +84 (+27 to +147) |
 
 - **More time does not shrink the advantage,** and a better search does not
   replace the better network.
 - **On a phone it may be smaller.** HalfKP loses more speed there: with the
-  profile `dojo` on one core of a Nokia G50, it searched 350,000 positions per
+  profile `simple` on one core of a Nokia G50, it searched 350,000 positions per
   second, and K-P about 405,000.
 - **The price is the size:** 64 MB more to download for an app. That is why only
   K-P is in the repository.

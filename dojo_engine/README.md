@@ -8,7 +8,7 @@ It is meant to play well on a mid-range phone with short thinking times.
 | 1. Rules | done |
 | 2. NNUE evaluation (`nn.bin` from [`train_nnue.py`](../doc/nnue/NNUE_Training.md)) | done |
 | 3. Alpha-beta search and a USI program | done |
-| 4. Stronger search: two profiles, see below | done: `yaneuraou` beat ぴよ将棋 Lv40 10–0; `dojo` can still learn from it |
+| 4. Stronger search: three profiles, see below | done: `yaneuraou` beat ぴよ将棋 Lv40 10–0; `dojo` started from it and gets our own numbers |
 | 5. Several CPU cores, tests on the phone | done |
 
 The library knows nothing about any app or user interface.
@@ -67,20 +67,24 @@ quiescence search for captures, a table of known positions, and move ordering.
 To see further, it also skips what is probably useless. Each such technique
 stays only if it wins a match against the version without it.
 
-There are two searches to choose from, with the USI option `Profile`. They share
-everything else: the rules, the network, the table and the threads.
+There are three profiles to choose from, with the USI option `Profile`. They share
+the rules, the network, the table and the threads.
 
 | Profile | What it is |
 |---|---|
-| `dojo` (default) | Our own search, in `src/search/mod.rs`. It grows by one tested technique at a time, and is the easier one to read. |
-| `yaneuraou` | An imitation of the search of [YaneuraOu](https://github.com/yaneurao/YaneuraOu) (やねうら王), in `src/search/yaneuraou/`. It takes over all techniques at once, because they depend on each other. See [NOTICE.md](../NOTICE.md) for its origin. |
+| `yaneuraou` | An imitation of the search of [YaneuraOu](https://github.com/yaneurao/YaneuraOu) (やねうら王), in `src/search/yaneuraou/`. It takes over all techniques at once, because they depend on each other. See [NOTICE.md](../NOTICE.md) for its origin. Its numbers stay as they are. |
+| `dojo` (default) | The same search with **our own numbers**, in `src/search/policy.rs`. It started on 2027-01-01 with the numbers of `yaneuraou`, so as strong as that, and becomes our own with every number that we change. |
+| `simple` | Our first search, in `src/search/mod.rs`. Much weaker, but the easiest to read: start here. |
+
+**Names in older results:** until 2027-01-01, `simple` was called `dojo`. We have
+corrected this file; the documents in `doc/nnue/` say so where it matters.
 
 First results (2026-12-31, `nnue_kp256.nnue`, one core of a PC):
 
 | `yaneuraou` against | Per move | Games | Score |
 |---|---|---|---|
-| `dojo` | 0.2 seconds | 10 | 90% |
-| `dojo`, a second match | 0.2 seconds | 42 | 98% |
+| `simple` | 0.2 seconds | 10 | 90% |
+| `simple`, a second match | 0.2 seconds | 42 | 98% |
 | the real YaneuraOu, same network | 100,000 positions | 200 | 45.0%, Elo -35 (-82 to +11) |
 
 The last row compares equal numbers of *positions*: the imitation is
@@ -107,19 +111,19 @@ To let the profiles play each other, start the same program twice:
 ```bash
 cargo run --release --bin dojo_match -- \
     --new target/release/dojo_usi --new-option Profile=yaneuraou \
-    --old target/release/dojo_usi --old-option Profile=dojo \
+    --old target/release/dojo_usi --old-option Profile=simple \
     --option EvalFile=../nnue_kp256.nnue --go "movetime 200" --games 10
 ```
 
 Ten games only show a very large difference. Leave out `--games` for a reliable
 answer.
 
-The profile `yaneuraou` needs 91 MB of memory more for each thread. On the
+The profiles `yaneuraou` and `dojo` need 91 MB of memory more for each thread. On the
 two fast cores of a Nokia G50 it searches about 660,000 positions per second (first
-version: 630,000; `dojo`: 846,000), and looked 26 moves ahead in 14.5 seconds in two
+version: 630,000; `simple`: 846,000), and looked 26 moves ahead in 14.5 seconds in two
 test positions (2026-12-31).
 
-### The techniques of our own profile
+### The techniques of the profile `simple`
 
 Results so far, at 60 ms per move with a K-P network (2026-12-30):
 
@@ -158,6 +162,23 @@ Tried and left out:
 | Reducing captures too | 164 | 43.0% | -49 (-100 to -0) |
 | Generating moves in stages | 1200 | 52.2% | +16 (-4 to +35) |
 
+On 2027-01-01 we tried to add ideas of `yaneuraou` one by one, at 100 ms per move.
+We stopped when `dojo` took over that search as a whole, so most matches are
+undecided:
+
+| Technique | Games | Score | Elo (95% interval) |
+|---|---|---|---|
+| Shortening from the second move on | 228 | 41.9% | -57 (-106 to -10) |
+| The same, also captures and checks, and 2 more where a good reply is expected | 366 | 46.7% | -23 (-57 to +11) |
+| Shortening 2 more where a good reply is expected | 420 | 53.6% | +25 (-7 to +57) |
+| Correcting the network | 400 | 49.1% | -6 (-39 to +26) |
+| Skipping by the shortened depth | 400 | 47.9% | -15 (-48 to +18) |
+| Same board, fewer pieces in hand: nearly lost | 180 | 53.6% | +25 (-25 to +76) |
+| Looking deeper after a surprise | 40 | 51.2% | +9 (-103 to +122) |
+
+None helped clearly alone, although all of them are part of the much stronger
+search. This fits what we read in its code: they depend on each other.
+
 What to try next, and why:
 [Search_Techniques.md](../doc/nnue/Search_Techniques.md).
 
@@ -169,14 +190,15 @@ cargo run --release --bin dojo_match -- \
     --option EvalFile=/path/to/nn.bin --jobs 4
 ```
 
-To try another *number*, you need no second program. All numbers of the profile
+To try another *number*, you need no second program. The numbers of the profile
 `dojo` are in [`src/search/policy.rs`](src/search/policy.rs), each with its
-meaning and range, and the option `Policy` changes them by name:
+meaning and range, and the option `Policy` changes them by name (those of `simple`
+are in `src/search/simple_policy.rs`):
 
 ```bash
 cargo run --release --bin dojo_match -- \
     --new target/release/dojo_usi --old target/release/dojo_usi \
-    --new-option Policy=futility_per_move=150,late_moves_base=6 \
+    --new-option Policy=futility_per_move=100,late_moves_base=4 \
     --option EvalFile=/path/to/nn.bin --jobs 4
 ```
 
@@ -198,8 +220,8 @@ cargo build --release --bin dojo_usi      # target/release/dojo_usi
 | Option | Default | Meaning |
 |---|---|---|
 | `EvalFile` | `nn.bin` | The network |
-| `Profile` | `dojo` | The search: `dojo` or `yaneuraou` |
-| `Policy` | (empty) | Other numbers for the profile `dojo`, such as `window=25,late_after=4` |
+| `Profile` | `dojo` | The search: `dojo`, `yaneuraou` or `simple` |
+| `Policy` | (empty) | Other numbers for the profile `dojo` or `simple`, such as `window=8,late_moves_base=4` |
 | `TemperaturePercent` | 0 | 0 plays the best move; above 0, also worse moves, see below |
 | `Threads` | 1 | CPU cores to use |
 | `USI_Hash` | 64 | Size of the table of known positions, in MB |

@@ -38,7 +38,7 @@ memory ≈ network + table + threads × 91 MB + 4 MB
 254 MB ≈  1 MB   + 67 MB +    2    × 91 MB + 4 MB
 ```
 
-The profile `dojo` has no such memories: about 72 MB in total.
+The profile `simple` has no such memories: about 72 MB in total.
 
 ## 2. The table of known positions
 
@@ -132,7 +132,7 @@ two. The second thread added 90.9 MB, and the calculation above says 90.6 MB.
 |---|---|---|
 | Table of 16 instead of 64 MB | 50 MB | forgets sooner; effect on strength not measured |
 | One thread instead of two | 91 MB | half the speed |
-| Profile `dojo` | 181 MB | much weaker: it lost 97.6% to 2.4% |
+| Profile `simple` | 181 MB | much weaker: it lost 97.6% to 2.4% |
 | Let the threads share their memories | 38 to 91 MB | needs changes in the engine; the threads could slow each other down; not tried |
 
 YaneuraOu shares the memory for pawn structures and `corrections` between its

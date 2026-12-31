@@ -32,15 +32,18 @@
 //! differences in timing are enough to make them look at different lines. This
 //! is called "Lazy SMP": much simpler than dividing the work, and strong.
 //!
-//! **Two profiles.** All this describes our own search, [`Profile::Dojo`]. There
-//! is a second one that imitates the engine YaneuraOu, see [`yaneuraou`].
+//! **Three profiles.** All this describes our first search, [`Profile::Simple`],
+//! which is in this file. A second, much stronger one in [`yaneuraou`] imitates
+//! the engine YaneuraOu. It serves two profiles: [`Profile::Yaneuraou`] with the
+//! original numbers, and [`Profile::Dojo`] with our own.
 //!
-//! The other modules: [`policy`] holds the numbers of our own search, [`table`]
-//! remembers positions, [`ordering`] sorts the moves, [`time`] divides the
+//! The other modules: [`policy`] holds the numbers of `dojo` and
+//! [`simple_policy`] those of the first search, [`table`] remembers positions, [`ordering`] sorts the moves, [`time`] divides the
 //! thinking time, and [`temperature`] sometimes plays a worse move on purpose.
 
 pub mod ordering;
 pub mod policy;
+pub mod simple_policy;
 pub mod table;
 pub mod temperature;
 pub mod time;
@@ -53,6 +56,7 @@ use crate::rules::{Repetition, can_declare_win, repeats};
 use crate::types::Move;
 use ordering::{History, Picker, exchange_gains, is_noisy};
 use policy::Policy;
+use simple_policy::SimplePolicy;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use table::{Bound, Entry, NO_EVALUATION, Table};
@@ -76,11 +80,13 @@ const INFINITE: i32 = 32_000;
 /// threads; what differs is how they choose the moves to look at.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Profile {
-    /// Our own search. Each of its techniques has won a match.
+    /// The search of [`yaneuraou`], with our own numbers: see [`policy`].
     #[default]
     Dojo,
-    /// An imitation of YaneuraOu, see [`yaneuraou`].
+    /// An imitation of YaneuraOu, with its original numbers.
     Yaneuraou,
+    /// Our first search, in this file. Weaker, but the easiest to understand.
+    Simple,
 }
 
 /// When to stop. Without any limit, the search runs until it is stopped.
@@ -93,8 +99,10 @@ pub struct Limits {
     /// CPU cores to use; 0 means 1.
     pub threads: usize,
     pub profile: Profile,
-    /// The numbers of the profile `dojo`; the other one ignores them.
+    /// The numbers of the profile `dojo`.
     pub policy: Policy,
+    /// The numbers of the profile `simple`.
+    pub simple: SimplePolicy,
 }
 
 /// What the search has found so far.
@@ -140,6 +148,7 @@ pub fn search(
     table.start_search();
     let finished = AtomicBool::new(false);
     let helper_nodes = AtomicU64::new(0);
+    let policy = &limits.policy;
     // A "scope" waits for its threads, so they may borrow our variables.
     let best = std::thread::scope(|scope| {
         for number in 1..limits.threads {
@@ -148,14 +157,14 @@ pub fn search(
                 let limits = limits_of_helper(limits);
                 let mut searcher = Searcher::new(position, network, table, limits, finished);
                 searcher.team = Team::Helper(helper_nodes);
-                let mut style = searcher.styled(limits.profile, number);
+                let mut style = searcher.styled(limits.profile, policy, number);
                 help(&mut *style, number);
                 style.finish();
             });
         }
         let mut searcher = Searcher::new(position, network, table, limits, stop);
         searcher.team = Team::Leader(&helper_nodes);
-        let mut style = searcher.styled(limits.profile, 0);
+        let mut style = searcher.styled(limits.profile, policy, 0);
         let best = lead(&mut *style, &moves, report);
         finished.store(true, Relaxed);
         style.finish();
@@ -166,7 +175,7 @@ pub fn search(
 
 /// Only the leader decides when to stop, but all must search alike.
 fn limits_of_helper(limits: Limits) -> Limits {
-    Limits { profile: limits.profile, policy: limits.policy, ..Limits::default() }
+    Limits { profile: limits.profile, simple: limits.simple, ..Limits::default() }
 }
 
 /// What a search profile must be able to do.
@@ -276,8 +285,8 @@ struct Searcher<'a> {
     team: Team<'a>,
     start: Instant,
     limits: Limits,
-    /// The numbers of our own search.
-    policy: Policy,
+    /// The numbers of this search, the profile `simple`.
+    policy: SimplePolicy,
     stop: &'a AtomicBool,
     stopped: bool,
     /// Skip what is probably useless. Tests switch this off, to compare with a
@@ -297,7 +306,7 @@ impl<'a> Searcher<'a> {
             position: position.clone(),
             evaluator: Evaluator::new(network),
             table,
-            history: History::new(MAX_PLY + 1, limits.policy),
+            history: History::new(MAX_PLY + 1, limits.simple),
             lines: vec![Vec::new(); MAX_PLY + 2],
             excluded: vec![Move::NONE; MAX_PLY + 2],
             root_depth: 0,
@@ -307,7 +316,7 @@ impl<'a> Searcher<'a> {
             team: Team::Alone,
             start: Instant::now(),
             limits,
-            policy: limits.policy,
+            policy: limits.simple,
             stop,
             stopped: false,
             selective: true,
@@ -315,10 +324,19 @@ impl<'a> Searcher<'a> {
     }
 
     /// This searcher with the search of a profile. `number` is 0 for the leader.
-    fn styled(self, profile: Profile, number: usize) -> Box<dyn Style<'a> + 'a> {
+    /// `policy` holds the numbers for the profile `dojo`.
+    fn styled(
+        self,
+        profile: Profile,
+        policy: &'a Policy,
+        number: usize,
+    ) -> Box<dyn Style<'a> + 'a> {
         match profile {
-            Profile::Dojo => Box::new(self),
-            Profile::Yaneuraou => Box::new(yaneuraou::Imitation::new(self, number)),
+            Profile::Simple => Box::new(self),
+            Profile::Dojo => Box::new(yaneuraou::Imitation::new(self, policy, number)),
+            Profile::Yaneuraou => {
+                Box::new(yaneuraou::Imitation::new(self, &yaneuraou::NUMBERS, number))
+            }
         }
     }
 
@@ -764,7 +782,7 @@ fn decisive_score(entry: Entry, alpha: i32, beta: i32, ply: usize) -> Option<i32
 
 /// The score that no other move may reach if the move in this entry is to count
 /// as much better than the rest. `None` if we know too little about the move.
-fn singular_goal(policy: &Policy, entry: Entry, depth: i32, ply: usize) -> Option<i32> {
+fn singular_goal(policy: &SimplePolicy, entry: Entry, depth: i32, ply: usize) -> Option<i32> {
     let score = score_from_table(entry.score, ply);
     // An upper bound means that no move was good, so there is no best one.
     let reliable = entry.depth >= depth - policy.single_known_depth && entry.bound != Bound::Upper;
@@ -780,13 +798,13 @@ fn is_improving(before: i32, now: i32) -> bool {
 
 /// Are we so far behind that a quiet move will not help? The more moves are left
 /// to search, the more can still change.
-fn is_hopeless(policy: &Policy, evaluation: i32, depth: i32, alpha: i32) -> bool {
+fn is_hopeless(policy: &SimplePolicy, evaluation: i32, depth: i32, alpha: i32) -> bool {
     evaluation + policy.futility_base + policy.futility_per_move * depth <= alpha
 }
 
 /// Have so many moves failed that the next ones will probably fail too?
 /// `number` is 0 for the first move.
-fn is_late(policy: &Policy, depth: i32, number: usize) -> bool {
+fn is_late(policy: &SimplePolicy, depth: i32, number: usize) -> bool {
     number as i32 > policy.late_moves_base + policy.late_moves_per_depth * depth * depth
 }
 
@@ -795,7 +813,7 @@ fn is_late(policy: &Policy, depth: i32, number: usize) -> bool {
 /// `past` is the move's history score: moves that were good in other positions
 /// are searched deeper, moves that were bad less deeply. If our position is not
 /// `improving`, all late moves are searched less deeply.
-fn reduction(policy: &Policy, depth: i32, number: usize, past: i32, improving: bool) -> i32 {
+fn reduction(policy: &SimplePolicy, depth: i32, number: usize, past: i32, improving: bool) -> i32 {
     let [base, growth] = [policy.late_base, policy.late_growth].map(|n| n as f32 / 100.0);
     let reduction = (depth as f32).ln() * (number as f32).ln() * growth + base;
     let most = policy.late_history_max;
@@ -842,7 +860,7 @@ mod tests {
 
     #[test]
     fn history_changes_the_reduction() {
-        let policy = Policy::default();
+        let policy = SimplePolicy::default();
         let neutral = reduction(&policy, 10, 20, 0, true);
         assert!(neutral > 2);
         assert_eq!(reduction(&policy, 10, 20, 2999, true), neutral);
@@ -865,27 +883,28 @@ mod tests {
 
     #[test]
     fn helpers_use_the_same_policy() {
-        let policy = Policy { window: 25, ..Policy::default() };
-        let limits = limits_of_helper(Limits { nodes: Some(1), policy, ..Limits::default() });
-        assert_eq!((limits.nodes, limits.policy), (None, policy));
+        let policy = SimplePolicy { window: 25, ..SimplePolicy::default() };
+        let limits =
+            limits_of_helper(Limits { nodes: Some(1), simple: policy, ..Limits::default() });
+        assert_eq!((limits.nodes, limits.simple), (None, policy));
     }
 
     #[test]
     fn gives_up_only_when_far_behind() {
-        let policy = Policy::default();
+        let policy = SimplePolicy::default();
         assert!(is_hopeless(&policy, -280, 1, 0));
         assert!(!is_hopeless(&policy, -279, 1, 0));
         assert!(!is_hopeless(&policy, -280, 2, 0)); // one more move to catch up
         assert!(is_hopeless(&policy, 100, 1, 380)); // what counts is the difference
         // The policy decides how far is "far".
-        let patient = Policy { futility_per_move: 181, ..policy };
+        let patient = SimplePolicy { futility_per_move: 181, ..policy };
         assert!(!is_hopeless(&patient, -280, 1, 0));
         assert!(is_late(&policy, 1, 7) && !is_late(&policy, 1, 6) && !is_late(&policy, 2, 7));
     }
 
     #[test]
     fn improving_positions_are_searched_deeper() {
-        let policy = Policy::default();
+        let policy = SimplePolicy::default();
         assert!(is_improving(50, 80));
         assert!(!is_improving(80, 80));
         assert!(!is_improving(80, -INFINITE)); // in check now
@@ -951,7 +970,7 @@ mod tests {
 
     #[test]
     fn singular_goals() {
-        let policy = Policy::default();
+        let policy = SimplePolicy::default();
         let mv = Position::start().parse_move("7g7f").unwrap();
         let entry = Entry {
             mv,

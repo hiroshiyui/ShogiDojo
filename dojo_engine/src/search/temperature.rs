@@ -23,7 +23,8 @@
 //!
 //! 1. Half of the time finds the best move, as always.
 //! 2. A quick look at every other move: play it, and follow the captures until
-//!    the position is quiet. This takes a few dozen positions per move.
+//!    the position is quiet. The first search, `simple`, does this for all
+//!    profiles. This takes a few dozen positions per move.
 //! 3. The other half of the time goes to the most promising of them, with a
 //!    search of its own for each.
 
@@ -149,7 +150,7 @@ fn rate(
     // A small table of its own, because what a quick look finds would only push
     // better results out of the large one.
     let table = Table::new(1);
-    let limits = Limits { policy: limits.policy, ..Limits::default() };
+    let limits = Limits { simple: limits.simple, ..Limits::default() };
     let mut searcher = Searcher::new(position, network, &table, limits, stop);
     let mut rated = Vec::new();
     for &mv in legal_moves(position).iter().filter(|&&mv| mv != best) {
@@ -304,7 +305,7 @@ mod tests {
     fn plays_different_moves_only_with_a_temperature() {
         let network = Network::from_bytes(&common::random_file(FeatureSet::Kp)).unwrap();
         let (stop, start) = (AtomicBool::new(false), Position::start());
-        for profile in [Profile::Dojo, Profile::Yaneuraou] {
+        for profile in [Profile::Dojo, Profile::Yaneuraou, Profile::Simple] {
             let limits = Limits { nodes: Some(2_000), profile, ..Limits::default() };
             let mut dice = Dice::from_seed(3);
             let mut play = |temperature| {

@@ -5,16 +5,18 @@
 //! our own rules, network and table, but its ideas, its structure and its
 //! numbers are theirs: <https://github.com/yaneurao/YaneuraOu>, GNU GPL v3.
 //!
+//! Our profile `dojo` uses the same search with numbers of its own, see
+//! [`super::policy`].
+//!
 //! ## Why a second search?
 //!
-//! Our own search (`super::Searcher::node`) grew one tested technique at a time.
+//! Our first search (`super::Searcher::node`, the profile `simple`) grew one tested technique at a time.
 //! YaneuraOu's techniques depend on each other: it can shorten moves boldly,
 //! because its move order is good, and because it looks again when a shortened
 //! move turns out well. Tested one by one, some of them would look useless. So
-//! this profile takes them all together, and matches between the two profiles
-//! show what our own is still missing.
+//! this search takes them all together.
 //!
-//! ## How it differs from our own search
+//! ## How it differs from our first search
 //!
 //! - **Expectations.** Each position is a *main-line* node (`Node::Main`), one
 //!   where a good reply will probably end the search at once (`cut`), or one
@@ -35,6 +37,7 @@
 //! The numbers belong to scores in which a pawn is worth 90, like ours.
 
 pub mod memory;
+mod numbers;
 mod picker;
 mod tactics;
 
@@ -47,6 +50,7 @@ use crate::movegen::{is_legal, legal_moves};
 use crate::position::Position;
 use crate::rules::can_declare_win;
 use crate::search::ordering::value;
+use crate::search::policy::Policy;
 use crate::types::{Color, Kind, Move, Square};
 use crate::zobrist;
 pub use memory::Memory;
@@ -54,6 +58,7 @@ use memory::{
     AFTER_NOTHING, CORRECTION_LIMIT, NEAR_ROOT, NO_CORRECTION, Shape, follow_table, place,
     placed_kind,
 };
+pub use numbers::NUMBERS;
 use picker::{Picker, Sight};
 use tactics::Tactics;
 
@@ -228,6 +233,8 @@ impl Known {
 
 pub(super) struct Imitation<'a> {
     base: Searcher<'a>,
+    /// The numbers of the profile, `yaneuraou` or `dojo`.
+    policy: &'a Policy,
     memory: Memory,
     frames: Vec<Frame>,
     visits: Vec<Visit>,
@@ -255,8 +262,9 @@ impl<'a> Style<'a> for Imitation<'a> {
         self.base.root_depth = depth;
         self.so_far = None;
         let best = &self.root_moves[0];
-        let spread = (best.average_of_squares.abs() / 9000).min(INFINITE as i64) as i32;
-        let mut width = 5 + (self.number % 8) as i32 + spread;
+        let spread = (best.average_of_squares.abs() / self.policy.window_spread as i64)
+            .min(INFINITE as i64) as i32;
+        let mut width = self.policy.window + (self.number % 8) as i32 + spread;
         let (mut alpha, mut beta) = (-INFINITE, INFINITE);
         if best.average != -INFINITE {
             alpha = (best.average - width).max(-INFINITE);
@@ -285,7 +293,7 @@ impl<'a> Style<'a> for Imitation<'a> {
                 self.last_line = self.base.lines[0].clone();
                 return score;
             }
-            width += width / 3;
+            width += (width / self.policy.window_growth).max(1);
         }
     }
 
@@ -300,7 +308,7 @@ impl<'a> Style<'a> for Imitation<'a> {
 }
 
 impl<'a> Imitation<'a> {
-    pub fn new(base: Searcher<'a>, number: usize) -> Imitation<'a> {
+    pub fn new(base: Searcher<'a>, policy: &'a Policy, number: usize) -> Imitation<'a> {
         let kept = base.table.memories.lock().expect("no thread panics").pop();
         let mut memory = kept.unwrap_or_default();
         memory.start_search();
@@ -310,10 +318,13 @@ impl<'a> Imitation<'a> {
             .iter()
             .map(|&mv| RootMove { mv, score: -INFINITE, average: -INFINITE, average_of_squares: 0 })
             .collect();
-        let logs = std::array::from_fn(|n| (2763.0 / 128.0 * (n.max(1) as f64).ln()) as i32);
+        let logs = std::array::from_fn(|n| {
+            (policy.less_growth as f64 / 128.0 * (n.max(1) as f64).ln()) as i32
+        });
         let visits = visits_of_game(&base.position);
         Imitation {
             base,
+            policy,
             memory,
             frames,
             visits,
@@ -457,6 +468,7 @@ impl<'a> Imitation<'a> {
         if self.base.stopped {
             return 0;
         }
+        let policy = self.policy;
         let here = ply + BEFORE_ROOT;
         let us = self.base.position.side_to_move();
         let in_check = self.base.position.in_check();
@@ -571,25 +583,29 @@ impl<'a> Imitation<'a> {
             let opponent_worse = evaluation > -last.evaluation;
 
             // The last move was shortened a lot. Was that right?
-            if last_shortened >= 3 && !opponent_worse {
+            if last_shortened >= policy.hindsight_deeper && !opponent_worse {
                 depth += 1;
             }
-            if last_shortened >= 2 && depth >= 2 && evaluation + last.evaluation > 173 {
+            if last_shortened >= policy.hindsight_shallower
+                && depth >= 2
+                && evaluation + last.evaluation > policy.hindsight_margin
+            {
                 depth -= 1;
             }
 
             // 3. Far behind: only captures can help ("razoring").
-            if !main && expected < alpha - 502 - 306 * depth * depth {
+            let behind = policy.behind_base + policy.behind_per_depth * depth * depth;
+            if !main && expected < alpha - behind {
                 return self.quiescence(false, alpha, beta, ply);
             }
 
             // 4. Far ahead: the opponent will not allow this position.
-            let per_move = 76 - 21 * !hit as i32;
-            let margin = per_move * depth
-                - (2686 * improving as i32 + 362 * opponent_worse as i32) * per_move / 1024
-                + correction.abs() / 180_600;
+            let per_move = (policy.ahead_per_move - policy.ahead_new * !hit as i32).max(0);
+            let bonus = policy.ahead_improving * improving as i32
+                + policy.ahead_opponent_worse * opponent_worse as i32;
+            let margin = per_move * depth - bonus * per_move / 1024 + correction.abs() / 180_600;
             if !main_line
-                && depth < 15
+                && depth <= policy.ahead_max_depth
                 && expected >= beta
                 && expected - margin >= beta
                 && (known.mv == Move::NONE || known_is_capture)
@@ -600,13 +616,12 @@ impl<'a> Imitation<'a> {
             }
 
             // 5. Good enough even after passing ("null move").
-            if cut
-                && evaluation >= beta - 16 * depth - 53 * improving as i32 + 378
-                && complete
-                && !is_loss(beta)
-            {
+            let least = beta + policy.pass_margin
+                - policy.pass_per_move * depth
+                - policy.pass_improving * improving as i32;
+            if cut && evaluation >= least && complete && !is_loss(beta) {
                 self.pass(ply);
-                let deep = depth - (7 + depth / 3);
+                let deep = depth - (policy.pass_reduction + depth / policy.pass_depth_divisor);
                 let score = -self.node(Node::Test, -beta, -beta + 1, deep, ply + 1, false);
                 self.undo();
                 if self.base.stopped {
@@ -622,7 +637,7 @@ impl<'a> Imitation<'a> {
             // search is a waste. It will be better prepared next time.
             if !self.frames[here].follows_best_line
                 && !all
-                && depth >= 6
+                && depth >= policy.unknown_min_depth
                 && known.mv == Move::NONE
                 && last_shortened <= 3
             {
@@ -635,9 +650,9 @@ impl<'a> Imitation<'a> {
 
         // 7. A capture that wins a lot even in a shallow search will also do so
         // in a deep one ("ProbCut").
-        let goal = beta + 224 - 61 * improving as i32;
+        let goal = beta + policy.proof_margin - policy.proof_improving * improving as i32;
         if !in_check
-            && depth >= 3
+            && depth >= policy.proof_min_depth
             && !is_decisive(beta)
             && !(known.has_score() && known.score < goal)
         {
@@ -648,15 +663,16 @@ impl<'a> Imitation<'a> {
                 }
                 self.play(mv, None, ply);
                 let mut score = -self.quiescence(false, -goal, -goal + 1, ply + 1);
-                if score >= goal && depth > 4 {
-                    score = -self.node(Node::Test, -goal, -goal + 1, depth - 4, ply + 1, !cut);
+                let short = depth - policy.proof_reduction;
+                if score >= goal && short > 0 {
+                    score = -self.node(Node::Test, -goal, -goal + 1, short, ply + 1, !cut);
                 }
                 self.undo();
                 if self.base.stopped {
                     return 0;
                 }
                 if score >= goal {
-                    let (depth, bound) = (depth - 3, Bound::Lower);
+                    let (depth, bound) = ((short + 1).max(0), Bound::Lower);
                     let winning = Known { mv, score, depth, bound, main_line, evaluation: raw };
                     self.store(winning, ply);
                     if !is_decisive(score) {
@@ -665,7 +681,7 @@ impl<'a> Imitation<'a> {
                 }
             }
         }
-        let goal = beta + 416;
+        let goal = beta + policy.proof_known;
         if known.at_least()
             && known.depth >= depth - 4
             && known.score >= goal
@@ -701,26 +717,32 @@ impl<'a> Imitation<'a> {
             let mut new_depth = depth - 1;
             let mut less = self.reduction(improving, depth, count, beta - alpha);
             if self.frames[here].main_line {
-                less += 1013;
+                less += policy.less_line_skip;
             }
 
             // 8a. Skip what is probably useless, judged by the depth that the
             // move would really get.
             if !root && !is_loss(best) {
-                if count >= (3 + depth * depth) / (2 - improving as i32) {
+                // In hundredths of a move, to allow small changes.
+                let enough =
+                    100 * policy.late_moves_base + policy.late_moves_per_depth * depth * depth;
+                if count >= enough / (100 * (2 - improving as i32)) {
                     picker.skip_quiets = true;
                 }
                 let mut short = new_depth - less / ONE_MOVE;
                 if capture || gives_check {
                     let past = self.memory.capture(to, victim);
-                    let worth = victim.map_or(0, value);
-                    if !gives_check
-                        && short < 7
-                        && evaluation + 218 + 223 * short + worth + 131 * past / 1024 <= alpha
-                    {
+                    let hope = evaluation
+                        + victim.map_or(0, value)
+                        + policy.capture_base
+                        + policy.capture_per_move * short
+                        + policy.capture_history * past / 1024;
+                    if !gives_check && short <= policy.capture_max_depth && hope <= alpha {
                         continue;
                     }
-                    let margin = (167 * depth + past * 34 / 1024).max(0);
+                    let margin =
+                        policy.capture_loss * depth + past * policy.capture_loss_history / 1024;
+                    let margin = margin.max(0);
                     if alpha >= 0 && !tactics.exchange_gains(position, mv, -margin) {
                         continue;
                     }
@@ -728,24 +750,24 @@ impl<'a> Imitation<'a> {
                     let mut past = self.memory.follow(follow[0], to)
                         + self.memory.follow(follow[1], to)
                         + self.memory.pawns(&shape, to);
-                    if past < -4097 * depth {
+                    if past < -policy.bad_history * depth {
                         continue;
                     }
                     past += 71 * self.memory.quiet(us, mv) / 32;
-                    short += past / 3220;
+                    short += past / policy.history_depth;
                     let hope = evaluation
-                        + 42
-                        + 151 * (best_move == Move::NONE) as i32
-                        + 120 * short
-                        + 86 * (evaluation > alpha) as i32;
-                    if !in_check && short < 13 && hope <= alpha {
+                        + policy.futility_base
+                        + policy.futility_no_move * (best_move == Move::NONE) as i32
+                        + policy.futility_per_move * short
+                        + policy.futility_above * (evaluation > alpha) as i32;
+                    if !in_check && short <= policy.futility_max_depth && hope <= alpha {
                         if best <= hope && !is_decisive(best) && !is_win(hope) {
                             best = hope;
                         }
                         continue;
                     }
                     let short = short.max(0);
-                    if !tactics.exchange_gains(position, mv, -25 * short * short) {
+                    if !tactics.exchange_gains(position, mv, -policy.quiet_loss * short * short) {
                         continue;
                     }
                 }
@@ -757,14 +779,15 @@ impl<'a> Imitation<'a> {
             if !root
                 && mv == known.mv
                 && complete
-                && depth >= 6 + main_line as i32
+                && depth >= policy.single_min_depth + main_line as i32
                 && known.has_score()
                 && !is_decisive(known.score)
                 && known.at_least()
-                && known.depth >= depth - 3
+                && known.depth >= depth - policy.single_known_depth
                 && !self.is_shuffling(mv, capture, here, ply)
             {
-                let margin = (60 + 66 * (main_line && !main) as i32) * depth / 55;
+                let once = (main_line && !main) as i32;
+                let margin = (policy.single_margin + policy.single_margin_line * once) * depth / 55;
                 let goal = known.score - margin;
                 self.frames[here].excluded = mv;
                 let others = self.node(Node::Test, goal - 1, goal, new_depth / 2, ply, cut);
@@ -776,12 +799,14 @@ impl<'a> Imitation<'a> {
                     let far = (ply as i32 > self.base.root_depth) as i32;
                     let doubt = correction.abs() / 210_590;
                     let quiet = !known_is_capture as i32;
-                    let twice = -4 + 212 * main as i32
-                        - 182 * quiet
+                    let twice = policy.single_twice + policy.single_twice_line * main as i32
+                        - policy.single_twice_quiet * quiet
                         - doubt
                         - 906 * self.memory.table_move() / 116_517
                         - 44 * far;
-                    let thrice = 73 + 320 * main as i32 - 218 * quiet + 92 * main_line as i32
+                    let thrice = policy.single_thrice + policy.single_thrice_line * main as i32
+                        - policy.single_thrice_quiet * quiet
+                        + 92 * main_line as i32
                         - doubt
                         - 45 * far;
                     deeper = 1 + (others < goal - twice) as i32 + (others < goal - thrice) as i32;
@@ -791,9 +816,9 @@ impl<'a> Imitation<'a> {
                     self.memory.add_table_move((-424 - 107 * depth).max(-3375));
                     return others;
                 } else if known.score >= beta {
-                    deeper = -3;
+                    deeper = -policy.single_not_needed;
                 } else if cut {
-                    deeper = -2;
+                    deeper = -policy.single_not_expected;
                 }
             }
 
@@ -801,27 +826,33 @@ impl<'a> Imitation<'a> {
             self.play(mv, Some(gives_check), ply);
             new_depth += deeper;
             if self.frames[here].main_line {
-                less -= 2819
-                    + 973 * main as i32
-                    + 905 * (known.score > alpha) as i32
-                    + (known.depth >= depth) as i32 * (935 + 959 * cut as i32);
+                let deep = policy.less_line_deep + policy.less_line_deep_expected * cut as i32;
+                less -= policy.less_line
+                    + policy.less_line_now * main as i32
+                    + policy.less_line_good * (known.score > alpha) as i32
+                    + deep * (known.depth >= depth) as i32;
             }
-            less += 691 - 65 * count - correction.abs() / 25_600;
+            less += policy.less_search - policy.less_per_move * count - correction.abs() / 25_600;
             if cut {
-                less += 3611 + 985 * (known.mv == Move::NONE) as i32;
+                less += policy.less_expected
+                    + policy.less_expected_new * (known.mv == Move::NONE) as i32;
             }
             if known_is_capture {
-                less += 1054;
+                less += policy.less_after_capture;
             }
             let cuts = self.frames[here + 1].cuts;
             if cuts > 1 {
-                less += 251 + 1124 * (cuts > 2) as i32 + 1042 * all as i32;
+                less += policy.less_cuts
+                    + policy.less_many_cuts * (cuts > 2) as i32
+                    + policy.less_cuts_all * all as i32;
             }
             if mv == known.mv {
-                less -= 2239;
+                less -= policy.less_known_move;
             }
             let past = match victim {
-                Some(kind) => 863 * value(kind) / 128 + self.memory.capture(to, victim),
+                Some(kind) => {
+                    policy.less_victim * value(kind) / 128 + self.memory.capture(to, victim)
+                }
                 None => {
                     2 * self.memory.quiet(us, mv)
                         + self.memory.follow(follow[0], to)
@@ -829,22 +860,23 @@ impl<'a> Imitation<'a> {
                 }
             };
             self.frames[here].past = past;
-            less -= past * 428 / 4096;
+            less -= past * policy.less_history / 4096;
             if all {
-                less += less * 273 / (256 * depth + 260);
+                less += less * policy.less_all / (256 * depth + 260);
             }
 
             // 8d. Search it: first short and with the smallest window, then
             // more carefully if it turns out well.
             let mut score = 0;
             if depth >= 2 && count > 1 {
-                let short = (new_depth - less / ONE_MOVE).min(new_depth + 2).max(1) + main as i32;
+                let most = new_depth + policy.less_max_extra;
+                let short = (new_depth - less / ONE_MOVE).min(most).max(1) + main as i32;
                 self.frames[here].shortened = new_depth - short;
                 score = -self.node(Node::Test, -alpha - 1, -alpha, short, ply + 1, true);
                 self.frames[here].shortened = 0;
                 if score > alpha {
-                    new_depth += (short < new_depth && score > best + 48) as i32;
-                    new_depth -= (score < best + 9) as i32;
+                    new_depth += (short < new_depth && score > best + policy.again_deeper) as i32;
+                    new_depth -= (score < best + policy.again_shallower) as i32;
                     if new_depth > short {
                         score =
                             -self.node(Node::Test, -alpha - 1, -alpha, new_depth, ply + 1, !cut);
@@ -853,10 +885,11 @@ impl<'a> Imitation<'a> {
                 }
             } else if !main || count > 1 {
                 if known.mv == Move::NONE {
-                    less += 1057;
+                    less += policy.less_first_new;
                 }
-                let short =
-                    new_depth - (less > 4628) as i32 - (less > 5772 && new_depth > 2) as i32;
+                let short = new_depth
+                    - (less > policy.less_step_one) as i32
+                    - (less > policy.less_step_two && new_depth > 2) as i32;
                 score = -self.node(Node::Test, -alpha - 1, -alpha, short, ply + 1, !cut);
             }
             if main && (count == 1 || score > alpha) {
@@ -893,7 +926,7 @@ impl<'a> Imitation<'a> {
                     }
                     // We have a good move. The others get less.
                     if depth > 2 && depth < 14 && !is_decisive(score) {
-                        depth -= 2;
+                        depth = (depth - policy.success_reduction).max(1);
                     }
                     alpha = score;
                 }
@@ -946,7 +979,8 @@ impl<'a> Imitation<'a> {
     }
 
     fn sight<'b>(&'b self, tactics: &'b Tactics, shape: &'b Shape) -> Sight<'b> {
-        Sight { position: &self.base.position, memory: &self.memory, tactics, shape }
+        let (position, memory, policy) = (&self.base.position, &self.memory, self.policy);
+        Sight { position, memory, policy, tactics, shape }
     }
 
     /// The index of the piece on a square.
@@ -959,8 +993,8 @@ impl<'a> Imitation<'a> {
     /// parts of [`ONE_MOVE`].
     fn reduction(&self, improving: bool, depth: i32, count: i32, width: i32) -> i32 {
         let scale = self.logs[depth as usize] * self.logs[count as usize];
-        let worse = if improving { 0 } else { scale * 206 / 512 };
-        scale - width * 585 / self.root_width + worse + 1133
+        let worse = if improving { 0 } else { scale * self.policy.less_not_improving / 512 };
+        scale - width * self.policy.less_window / self.root_width + worse + self.policy.less_base
     }
 
     /// Does a piece only move to and fro? Such lines need no extra depth.
@@ -1037,8 +1071,11 @@ impl<'a> Imitation<'a> {
         known: Move,
     ) {
         let last = self.frames[here - 1];
-        let bonus = (128 * depth - 77).min(1529) + 353 * (best == known) as i32 + last.past / 32;
-        let malus = (882 * depth - 204).min(2122);
+        let policy = self.policy;
+        let bonus = (policy.learn_good * depth - 77).min(policy.learn_good_max)
+            + 353 * (best == known) as i32
+            + last.past / 32;
+        let malus = (policy.learn_bad * depth - 204).min(policy.learn_bad_max);
         match self.capture_entry(best) {
             Some((place, victim)) => {
                 self.memory.add_capture(place, victim, bonus * 1286 / 1024);
@@ -1145,7 +1182,7 @@ impl<'a> Imitation<'a> {
                 return best;
             }
             alpha = alpha.max(best);
-            base = evaluation + 328;
+            base = evaluation + self.policy.quiet_hope;
         }
 
         let tactics = Tactics::new(&self.base.position);
@@ -1162,9 +1199,9 @@ impl<'a> Imitation<'a> {
             count += 1;
             if !is_loss(best) {
                 // Checks and taking back are always worth a look. Of the
-                // others, two are enough.
+                // others, a few are enough.
                 if !gives_check && Some(mv.to()) != last_square && !is_loss(base) {
-                    if count > 2 {
+                    if count > self.policy.quiet_moves {
                         continue;
                     }
                     let hope = base + victim.map_or(0, value);
@@ -1177,7 +1214,9 @@ impl<'a> Imitation<'a> {
                         continue;
                     }
                 }
-                if victim.is_none() || !tactics.exchange_gains(position, mv, -73) {
+                if victim.is_none()
+                    || !tactics.exchange_gains(position, mv, -self.policy.quiet_max_loss)
+                {
                     continue;
                 }
             }

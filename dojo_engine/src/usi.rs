@@ -8,6 +8,7 @@
 use crate::nnue::Network;
 use crate::position::Position;
 use crate::search::policy::Policy;
+use crate::search::simple_policy::SimplePolicy;
 use crate::search::table::Table;
 use crate::search::temperature::{Dice, search_loosely};
 use crate::search::time::{Budget, Clock};
@@ -28,8 +29,11 @@ pub struct Engine<W: Write + Send + 'static> {
     hash_megabytes: usize,
     threads: usize,
     profile: Profile,
-    /// The numbers of the profile `dojo`, for experiments.
-    policy: Policy,
+    /// Other numbers for the profile, for experiments: `name=value,name=value`.
+    policy: String,
+    /// The numbers to play with. Read from `policy` when the engine gets ready,
+    /// because only then the profile is certain.
+    numbers: (Policy, SimplePolicy),
     /// How loosely to play, in hundredths of a pawn; 0 is the best move.
     temperature: usize,
     /// Time kept back for delays between the app and the engine.
@@ -50,7 +54,8 @@ impl<W: Write + Send + 'static> Engine<W> {
             hash_megabytes: 64,
             threads: 1,
             profile: Profile::default(),
-            policy: Policy::default(),
+            policy: String::new(),
+            numbers: Default::default(),
             temperature: 0,
             margin: Duration::from_millis(100),
             ready: None,
@@ -85,7 +90,9 @@ impl<W: Write + Send + 'static> Engine<W> {
                 self.say("id author Shogi Dojo");
                 self.say("option name USI_Hash type spin default 64 min 1 max 4096");
                 self.say("option name Threads type spin default 1 min 1 max 64");
-                self.say("option name Profile type combo default dojo var dojo var yaneuraou");
+                self.say(
+                    "option name Profile type combo default dojo var dojo var yaneuraou var simple",
+                );
                 self.say("option name Policy type string default <empty>");
                 self.say("option name TemperaturePercent type spin default 0 min 0 max 200");
                 self.say("option name EvalFile type filename default nn.bin");
@@ -143,12 +150,13 @@ impl<W: Write + Send + 'static> Engine<W> {
                 self.profile = match value.trim() {
                     "dojo" => Profile::Dojo,
                     "yaneuraou" => Profile::Yaneuraou,
-                    _ => return Err("Profile must be dojo or yaneuraou".into()),
+                    "simple" => Profile::Simple,
+                    _ => return Err("Profile must be dojo, yaneuraou or simple".into()),
                 };
             }
             // Apps send "<empty>" for a text without content.
-            "Policy" if value.trim() == "<empty>" => self.policy = Policy::default(),
-            "Policy" => self.policy = value.parse()?,
+            "Policy" if value.trim() == "<empty>" => self.policy.clear(),
+            "Policy" => self.policy = value.trim().into(),
             "EvalFile" => self.eval_file = value.trim().into(),
             "FV_SCALE" => self.fv_scale = number(1, 128)? as i32,
             "NetworkDelay" => self.margin = Duration::from_millis(number(0, 10_000)? as u64),
@@ -165,12 +173,24 @@ impl<W: Write + Send + 'static> Engine<W> {
         if self.ready.is_some() {
             return Ok(());
         }
+        self.numbers = self.read_policy()?;
         let name = self.eval_file.display();
         let data = std::fs::read(&self.eval_file).map_err(|error| format!("{name}: {error}"))?;
         let mut network = Network::from_bytes(&data).map_err(|error| format!("{name}: {error}"))?;
         network.set_fv_scale(self.fv_scale);
         self.ready = Some((Arc::new(network), Arc::new(Table::new(self.hash_megabytes))));
         Ok(())
+    }
+
+    fn read_policy(&self) -> Result<(Policy, SimplePolicy), String> {
+        let mut numbers = <(Policy, SimplePolicy)>::default();
+        match self.profile {
+            Profile::Dojo => numbers.0 = self.policy.parse()?,
+            Profile::Simple => numbers.1 = self.policy.parse()?,
+            Profile::Yaneuraou if self.policy.is_empty() => {}
+            Profile::Yaneuraou => return Err("only dojo and simple have a Policy".into()),
+        }
+        Ok(numbers)
     }
 
     fn stop_thinking(&mut self) {
@@ -185,8 +205,8 @@ impl<W: Write + Send + 'static> Engine<W> {
         let (mut limits, wait) = parse_go(text, self.position.side_to_move(), self.margin)?;
         limits.threads = self.threads;
         limits.profile = self.profile;
-        limits.policy = self.policy;
         self.load()?;
+        (limits.policy, limits.simple) = self.numbers;
         let (network, table) = self.ready.clone().expect("just loaded");
         let position = self.position.clone();
         let output = self.output.clone();
@@ -333,12 +353,22 @@ mod tests {
     #[test]
     fn takes_the_policy() {
         let mut engine = Engine::new(Vec::new());
-        engine.handle("setoption name Policy value window=25,late_after=4").unwrap();
-        assert_eq!(engine.policy, Policy { window: 25, late_after: 4, ..Policy::default() });
-        assert!(engine.handle("setoption name Policy value windw=25").is_err());
+        engine.handle("setoption name Policy value window=25,late_moves_base=4").unwrap();
+        let (dojo, simple) = engine.read_policy().unwrap();
+        assert_eq!(dojo, Policy { window: 25, late_moves_base: 4, ..Policy::default() });
+        assert_eq!(simple, SimplePolicy::default());
+        // The numbers belong to the profile, whichever is set first.
+        engine.handle("setoption name Profile value simple").unwrap();
+        assert_eq!(engine.read_policy().unwrap().1.late_moves_base, 4);
+        engine.handle("setoption name Profile value yaneuraou").unwrap();
+        assert!(engine.read_policy().is_err()); // its numbers are fixed
         // An app sends this if the user has not changed the option.
         engine.handle("setoption name Policy value <empty>").unwrap();
-        assert_eq!(engine.policy, Policy::default());
+        assert!(engine.read_policy().is_ok());
+        // A mistake is reported before the game starts.
+        engine.handle("setoption name Profile value dojo").unwrap();
+        engine.handle("setoption name Policy value windw=25").unwrap();
+        assert!(engine.handle("isready").unwrap_err().contains("windw"));
     }
 
     #[test]

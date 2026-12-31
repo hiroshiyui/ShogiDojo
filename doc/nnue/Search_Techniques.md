@@ -152,12 +152,12 @@ ten more games against Lv40. **It won all ten, each by checkmate.**
 
 | Search | Positions per move | Won | Lost |
 |---|---|---|---|
-| `dojo`, one core for 10 seconds | 4 million | 3 | 7 |
+| `simple` (called `dojo` then), one core for 10 seconds | 4 million | 3 | 7 |
 | **`yaneuraou`, two cores for 14.5 seconds** | 9.1 million | **10** | **0** |
 
 Both rows use the same network, `nnue_kp256.nnue`. The second search also had more
 positions, so the search alone does not explain the whole difference. But in a direct
-match with equal time, `yaneuraou` scored 98% against `dojo`.
+match with equal time, `yaneuraou` scored 98% against `simple`.
 
 - **Equal thinking time:** by its own clock, Lv40 used 14.6 seconds per move on average
   (534 moves), and 14.5 seconds are what a Nokia G50 needs for our 9.1
@@ -170,9 +170,9 @@ match with equal time, `yaneuraou` scored 98% against `dojo`.
 ## Source 5: YaneuraOu's code, compared with ours
 
 On 2026-12-31 we read YaneuraOu's search (v9.40) line by line and compared it with
-our own (profile `dojo`):
+our own. It was called `dojo` then; since 2027-01-01 it is the profile `simple`:
 
-| | YaneuraOu | Our profile `dojo` |
+| | YaneuraOu | Our profile `simple` |
 |---|---|---|
 | Which moves are shortened | all but the first, also captures and checks | quiet moves without check, from the 4th on |
 | By how much | steps of 1/1024 move, about 10 signals | whole moves, 4 signals |

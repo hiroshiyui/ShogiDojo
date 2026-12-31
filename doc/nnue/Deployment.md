@@ -67,15 +67,15 @@ use the score in the `Report`: it is for the side to move, and about 100 is a pa
 - **Keep the same `Table` during a game.** The profile `yaneuraou` also stores there
   what it has learned about good moves.
 - **Run only one search at a time.** A second one would compete for the same two cores.
-- **The default profile is `dojo`,** which is much weaker. Set
-  `profile: Profile::Yaneuraou`.
+- **Choose the profile yourself.** `Profile::Yaneuraou` always keeps the same numbers.
+  The default, `Profile::Dojo`, has our own numbers, which we go on changing.
 
 ## 4. Settings
 
 | Setting | Recommended | Why |
 |---|---|---|
 | `threads` | 2 | A Nokia G50 has two fast cores and six slow ones. **Using all cores can freeze the phone.** Never use more than the number of fast cores. |
-| `profile` | `Profile::Yaneuraou` | It won 97.6% of 42 games against `Profile::Dojo`. |
+| `profile` | `Profile::Yaneuraou` | This is what beat ぴよ将棋 Lv40. It won 97.6% of 42 games against `Profile::Simple`. |
 | `Table::new` | 64 MB | Tested. A smaller table saves memory, but we did not measure what it costs. |
 | `time` | `Budget::fixed(...)` | A fixed time per move. `Budget::from_clock` divides the time of a game clock. |
 | `nodes` | none | Limits the number of positions instead of the time. The strength then does not depend on the device. |

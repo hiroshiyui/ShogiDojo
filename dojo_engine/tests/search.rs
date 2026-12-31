@@ -7,6 +7,7 @@ use dojo_engine::nnue::Network;
 use dojo_engine::nnue::features::FeatureSet;
 use dojo_engine::rules::can_declare_win;
 use dojo_engine::search::policy::Policy;
+use dojo_engine::search::simple_policy::SimplePolicy;
 use dojo_engine::search::table::Table;
 use dojo_engine::search::time::Budget;
 use dojo_engine::search::{Decision, Limits, MATE, MATE_LIMIT, Profile, Report, search};
@@ -25,7 +26,7 @@ fn think(network: &Network, position: &Position, limits: Limits) -> (Decision, R
     search(position, network, &Table::new(1), limits, &stop, &mut |_| {})
 }
 
-const PROFILES: [Profile; 2] = [Profile::Dojo, Profile::Yaneuraou];
+const PROFILES: [Profile; 3] = [Profile::Dojo, Profile::Yaneuraou, Profile::Simple];
 
 fn depth(depth: i32) -> Limits {
     Limits { depth: Some(depth), ..Limits::default() }
@@ -45,7 +46,7 @@ fn finds_mate_in_one() {
 /// after exactly the promised number of moves.
 #[test]
 fn claimed_mates_are_real() {
-    claimed_mates_are_real_with(Profile::Dojo);
+    claimed_mates_are_real_with(Profile::Simple);
 }
 
 #[test]
@@ -122,26 +123,51 @@ fn one_core_repeats_its_answer() {
     }
 }
 
-/// Every number of the policy, at both ends of its range: the search must still
-/// give a legal move. And each search must really use the policy.
+/// Every number, at both ends of its range: the search must still give a legal
+/// move.
 #[test]
 fn works_with_every_policy() {
     let network = network();
-    let start = Position::start();
-    let legal = legal_moves(&start);
+    let check = |name: &str, value: i32, limits: Limits| {
+        for start in [Position::start(), "4k4/9/9/9/4R4/9/9/9/4K4 w r2b 1".parse().unwrap()] {
+            let limits = Limits { nodes: Some(3_000), ..limits };
+            let (decision, _) = think(&network, &start, limits);
+            let Decision::Play(mv) = decision else { panic!("{name}={value}: {decision:?}") };
+            assert!(legal_moves(&start).contains(&mv), "{name}={value}");
+        }
+    };
     for &(name, _, low, high) in Policy::ALL {
         for value in [low, high] {
             let policy = format!("{name}={value}").parse().unwrap();
-            let limits = Limits { nodes: Some(3_000), policy, ..Limits::default() };
-            let (decision, _) = think(&network, &start, limits);
-            let Decision::Play(mv) = decision else { panic!("{name}={value}: {decision:?}") };
-            assert!(legal.contains(&mv), "{name}={value}");
+            check(name, value, Limits { policy, ..Limits::default() });
         }
     }
-    // Without skipping moves, the same depth takes more positions.
-    let policy = Policy { skip_max_depth: 0, ..Policy::default() };
-    let count = |policy| think(&network, &start, Limits { policy, ..depth(5) }).1.nodes;
-    assert!(count(policy) > count(Policy::default()));
+    for &(name, _, low, high) in SimplePolicy::ALL {
+        for value in [low, high] {
+            let simple = format!("{name}={value}").parse().unwrap();
+            check(name, value, Limits { profile: Profile::Simple, simple, ..Limits::default() });
+        }
+    }
+}
+
+/// Changing the numbers of one profile must not change the others.
+#[test]
+fn each_profile_has_its_own_numbers() {
+    let network = network();
+    let count = |profile, limits: Limits| {
+        think(&network, &Position::start(), Limits { profile, ..limits }).1.nodes
+    };
+    let normal = depth(6);
+    // Without skipping late moves, there is more to search.
+    let policy = Policy { late_moves_base: 100, ..Policy::default() };
+    let simple = SimplePolicy { skip_max_depth: 0, ..SimplePolicy::default() };
+    let (dojo, first) = (Limits { policy, ..normal }, Limits { simple, ..normal });
+    assert_ne!(count(Profile::Dojo, dojo), count(Profile::Dojo, normal));
+    assert!(count(Profile::Simple, first) > count(Profile::Simple, normal));
+    assert_eq!(count(Profile::Dojo, first), count(Profile::Dojo, normal));
+    assert_eq!(count(Profile::Simple, dojo), count(Profile::Simple, normal));
+    let both = Limits { policy, simple, ..normal };
+    assert_eq!(count(Profile::Yaneuraou, both), count(Profile::Yaneuraou, normal));
 }
 
 #[test]

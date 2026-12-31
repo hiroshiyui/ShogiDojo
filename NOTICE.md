@@ -21,10 +21,14 @@ The search profile `yaneuraou` of our engine
 [Stockfish](https://github.com/official-stockfish/Stockfish) by the Stockfish
 developers. Both are published under the GNU General Public License v3. We wrote
 the code anew in Rust, but its structure, techniques and numbers come from
-YaneuraOu, so treat this folder as a derived work. The rest of `dojo_engine`,
-including the default profile `dojo`, is our own, with one exception: the piece
-values used to sort moves and to judge exchanges (`value` in
-`dojo_engine/src/search/ordering.rs`) are YaneuraOu's.
+YaneuraOu, so treat this folder as a derived work.
+
+The default profile `dojo` uses the same search with numbers of its own
+(`dojo_engine/src/search/policy.rs`). These began as a copy of YaneuraOu's, so
+treat it as a derived work too. The rest of `dojo_engine`, including the profile
+`simple`, is our own, with one exception: the piece values used to sort moves and
+to judge exchanges (`value` in `dojo_engine/src/search/ordering.rs`) are
+YaneuraOu's.
 
 ## Data sources used for training
 
