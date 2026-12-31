@@ -88,32 +88,34 @@ pub fn legal_moves(position: &Position) -> MoveList {
         }
         None => (!position.pieces(us), !position.occupied()),
     };
-    board_moves(position, move_targets, &mut list);
+    let pinned = position.pinned(us, position.occupied());
+    board_moves(position, move_targets, pinned, &mut list);
     drops(position, drop_targets, &mut list);
     list
 }
 
 /// All legal moves that take a piece. Only for a side that is not in check.
+/// `pinned` are its pinned pieces, see [`Position::pinned`].
 ///
 /// `legal_captures` and `legal_quiets` together give the same moves as
 /// [`legal_moves`]. A search that needs only captures, or that often stops
 /// after them, saves much time this way.
-pub fn legal_captures(position: &Position) -> MoveList {
+pub fn legal_captures(position: &Position, pinned: Bitboard) -> MoveList {
     debug_assert!(!position.in_check());
     let mut list = MoveList::new();
     let targets = position.pieces(position.side_to_move().other());
     king_moves(position, targets, &mut list);
-    board_moves(position, targets, &mut list);
+    board_moves(position, targets, pinned, &mut list);
     list
 }
 
-/// All legal moves to an empty square. Only for a side that is not in check.
-pub fn legal_quiets(position: &Position) -> MoveList {
+/// All legal moves to an empty square; otherwise like [`legal_captures`].
+pub fn legal_quiets(position: &Position, pinned: Bitboard) -> MoveList {
     debug_assert!(!position.in_check());
     let mut list = MoveList::new();
     let targets = !position.occupied();
     king_moves(position, targets, &mut list);
-    board_moves(position, targets, &mut list);
+    board_moves(position, targets, pinned, &mut list);
     drops(position, targets, &mut list);
     list
 }
@@ -177,17 +179,27 @@ fn king_moves(position: &Position, targets: Bitboard, list: &mut MoveList) {
     }
 }
 
-fn board_moves(position: &Position, targets: Bitboard, list: &mut MoveList) {
+fn board_moves(position: &Position, targets: Bitboard, pinned: Bitboard, list: &mut MoveList) {
     let us = position.side_to_move();
     let king = position.king(us);
     let occupied = position.occupied();
-    let pinned = position.pinned(us, occupied);
     let zone = promotion_zone(us);
-    for from in position.pieces(us) ^ Bitboard::of(king) {
+    // Often most pawns have nowhere to go. A pawn's target is the square next to
+    // it, so moving all targets by one square shows which pawns can move.
+    let pawns = position.pieces_of(us, Kind::Pawn);
+    let in_front = match us {
+        Color::Black => Bitboard(targets.0 << 1),
+        Color::White => Bitboard(targets.0 >> 1),
+    };
+    let stuck_pawns = pawns & !in_front;
+    for from in position.pieces(us) ^ Bitboard::of(king) ^ stuck_pawns {
         let kind = position.piece_on(from).expect("one of our pieces").kind;
         let mut to_squares = attacks(kind, us, from, occupied) & targets;
         if pinned.contains(from) {
             to_squares &= line(king, from);
+        }
+        if to_squares.is_empty() {
+            continue;
         }
         if kind.promoted().is_some() {
             // A piece may promote when it enters, leaves or moves within the zone.

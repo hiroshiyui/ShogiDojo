@@ -36,14 +36,25 @@ pub struct Entry {
     /// Was the position ever part of the best line, or close to it? Only the
     /// profile `yaneuraou` uses this.
     pub main_line: bool,
+    /// What the network says about the position, or [`NO_EVALUATION`]. Also
+    /// only for the profile `yaneuraou`, which saves much work this way.
+    pub evaluation: i32,
 }
 
-/// The first number is `key ^ data`; an unused slot is all 0.
+/// Lower than every evaluation.
+pub const NO_EVALUATION: i32 = i16::MIN as i32;
+
+/// The first number is `key ^ data`; an unused slot is all 0. A result that is
+/// itself all 0 would look unused. That is very rare and does no harm: the search
+/// only has to find it again.
 #[derive(Default)]
 struct Slot {
     check: AtomicU64,
     data: AtomicU64,
 }
+
+/// The age of an entry has only 5 bits, so it starts again after 32 searches.
+const AGES: u8 = 32;
 
 /// A position may be stored in any slot of its bucket.
 const BUCKET: usize = 4;
@@ -88,6 +99,14 @@ impl Table {
         &self.slots[index * BUCKET..][..BUCKET]
     }
 
+    /// Ask the processor to fetch a position that will be needed soon. Fetching
+    /// from the main memory takes as long as hundreds of calculations, but the
+    /// processor can calculate while it waits.
+    pub fn prepare(&self, key: u64) {
+        // `black_box` keeps the compiler from removing a read without a use.
+        std::hint::black_box(self.bucket(key)[0].data.load(Relaxed));
+    }
+
     pub fn get(&self, key: u64) -> Option<Entry> {
         self.bucket(key).iter().find_map(|slot| {
             let data = slot.data.load(Relaxed);
@@ -96,7 +115,7 @@ impl Table {
     }
 
     pub fn put(&self, key: u64, entry: Entry) {
-        let age = self.age.load(Relaxed);
+        let age = self.age.load(Relaxed) % AGES;
         let mut worst = &self.bucket(key)[0];
         let mut worst_value = i32::MAX;
         for slot in self.bucket(key) {
@@ -107,7 +126,7 @@ impl Table {
                 break;
             }
             // Deep results are worth keeping, results of old searches are not.
-            let value = unpack(data).depth - 8 * age.wrapping_sub(age_of(data)) as i32;
+            let value = unpack(data).depth - 8 * (age.wrapping_sub(age_of(data)) % AGES) as i32;
             if value < worst_value {
                 (worst, worst_value) = (slot, value);
             }
@@ -122,7 +141,7 @@ impl Table {
     /// same search stays.
     pub fn improve(&self, key: u64, entry: Entry) {
         let mut entry = entry;
-        let age = self.age.load(Relaxed);
+        let age = self.age.load(Relaxed) % AGES;
         for slot in self.bucket(key) {
             let data = slot.data.load(Relaxed);
             if data == 0 || slot.check.load(Relaxed) ^ data != key {
@@ -131,6 +150,9 @@ impl Table {
             let known = unpack(data);
             if entry.mv == Move::NONE {
                 entry.mv = known.mv;
+            }
+            if entry.evaluation == NO_EVALUATION {
+                entry.evaluation = known.evaluation;
             }
             let reach = entry.depth + 2 * entry.main_line as i32;
             if entry.bound != Bound::Exact && reach <= known.depth - 4 && age_of(data) == age {
@@ -143,7 +165,7 @@ impl Table {
 
     /// How full the table is with entries of this search, in thousandths.
     pub fn permille_used(&self) -> usize {
-        let age = self.age.load(Relaxed);
+        let age = self.age.load(Relaxed) % AGES;
         let sample = &self.slots[..self.slots.len().min(1000)];
         let used = sample.iter().filter(|slot| {
             let data = slot.data.load(Relaxed);
@@ -159,30 +181,31 @@ impl Table {
 fn pack(entry: Entry, age: u8) -> u64 {
     entry.mv.bits() as u64
         | (entry.score as i16 as u16 as u64) << 16
-        | (entry.depth.clamp(0, 255) as u64) << 32
-        | (age as u64) << 40
-        | (entry.bound as u64) << 48
-        | (entry.main_line as u64) << 50
-        | 1 << 63
+        | (entry.evaluation as i16 as u16 as u64) << 32
+        | (entry.depth.clamp(0, 255) as u64) << 48
+        | (age as u64) << 56
+        | (entry.bound as u64) << 61
+        | (entry.main_line as u64) << 63
 }
 
 fn unpack(data: u64) -> Entry {
     Entry {
         mv: Move::from_bits(data as u16),
         score: (data >> 16) as u16 as i16 as i32,
-        depth: (data >> 32) as u8 as i32,
-        bound: match data >> 48 & 3 {
+        evaluation: (data >> 32) as u16 as i16 as i32,
+        depth: (data >> 48) as u8 as i32,
+        bound: match data >> 61 & 3 {
             0 => Bound::Exact,
             1 => Bound::Lower,
             2 => Bound::Upper,
             _ => Bound::Unknown,
         },
-        main_line: data >> 50 & 1 != 0,
+        main_line: data >> 63 != 0,
     }
 }
 
 fn age_of(data: u64) -> u8 {
-    (data >> 40) as u8
+    (data >> 56) as u8 % AGES
 }
 
 #[cfg(test)]
@@ -192,7 +215,7 @@ mod tests {
 
     fn entry(depth: i32, score: i32) -> Entry {
         let mv = Move::board(Square::new(60), Square::new(59), true);
-        Entry { mv, score, depth, bound: Bound::Lower, main_line: false }
+        Entry { mv, score, depth, bound: Bound::Lower, main_line: false, evaluation: -321 }
     }
 
     #[test]
@@ -217,10 +240,12 @@ mod tests {
         let other = Move::board(Square::new(1), Square::new(2), false);
         table.improve(1, Entry { mv: other, ..entry(3, -70) });
         assert_eq!(table.get(1), Some(Entry { mv: other, ..deep }));
-        // Without a move, the known one stays.
-        let nearly = Entry { mv: Move::NONE, bound: Bound::Upper, ..entry(10, 20) };
+        // Without a move or an evaluation, the known ones stay.
+        let (mv, evaluation) = (Move::NONE, NO_EVALUATION);
+        let nearly = Entry { mv, evaluation, bound: Bound::Upper, ..entry(10, 20) };
         table.improve(1, nearly);
-        assert_eq!(table.get(1), Some(Entry { mv: other, ..nearly }));
+        let expected = Entry { mv: other, evaluation: -321, ..nearly };
+        assert_eq!(table.get(1), Some(expected));
         // An exact score is always worth keeping, and so is one from a new search.
         let exact = Entry { bound: Bound::Exact, ..entry(1, 5) };
         table.improve(1, exact);

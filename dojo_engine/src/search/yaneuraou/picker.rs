@@ -164,8 +164,14 @@ impl Picker {
     /// Finding the best move again and again is cheaper than sorting, because
     /// the search usually stops after a few.
     fn take_best(&mut self) -> Option<(i32, Move)> {
-        let best = (0..self.moves.len()).max_by_key(|&i| self.moves[i].0)?;
-        Some(self.moves.swap_remove(best))
+        let mut best = 0;
+        let mut highest = i32::MIN;
+        for (index, &(value, _)) in self.moves.iter().enumerate() {
+            if value >= highest {
+                (best, highest) = (index, value);
+            }
+        }
+        (!self.moves.is_empty()).then(|| self.moves.swap_remove(best))
     }
 
     fn add(&mut self, sight: Sight, moves: &[Move], rate: impl Fn(Move) -> i32) {
@@ -179,22 +185,28 @@ impl Picker {
 
     fn add_captures(&mut self, sight: Sight) {
         let us = sight.position.side_to_move();
-        self.add(sight, &legal_captures(sight.position), |mv| {
-            let victim = sight.position.piece_on(mv.to()).expect("a capture").kind;
-            let place = place(us, placed_kind(sight.position, mv), mv.to());
-            sight.memory.capture(place, Some(victim)) + 7 * value(victim)
-        });
+        self.add(
+            sight,
+            &legal_captures(sight.position, sight.tactics.pinned(sight.position)),
+            |mv| {
+                let victim = sight.position.piece_on(mv.to()).expect("a capture").kind;
+                let place = place(us, placed_kind(sight.position, mv), mv.to());
+                sight.memory.capture(place, Some(victim)) + 7 * value(victim)
+            },
+        );
     }
 
     fn add_quiets(&mut self, sight: Sight) {
         let Sight { position, memory, tactics, shape } = sight;
         let us = position.side_to_move();
-        let (ply, follow) = (self.ply, self.follow);
-        self.add(sight, &legal_quiets(position), |mv| {
+        let ply = self.ply;
+        let follow = self.follow.map(|table| memory.follow_values(table));
+        let pawns = memory.pawn_values(shape);
+        self.add(sight, &legal_quiets(position, tactics.pinned(position)), |mv| {
             let kind = placed_kind(position, mv);
             let place = place(us, kind, mv.to());
-            let mut value = 2 * memory.quiet(us, mv) + 2 * memory.pawns(shape, place);
-            value += follow.iter().map(|&table| memory.follow(table, place)).sum::<i32>();
+            let mut value = 2 * memory.quiet(us, mv) + 2 * pawns[place] as i32;
+            value += follow.iter().map(|values| values[place] as i32).sum::<i32>();
             if tactics.attacks_king(kind, mv.to()) && tactics.exchange_gains(position, mv, -75) {
                 value += 16_384; // a check that does not lose the piece
             }

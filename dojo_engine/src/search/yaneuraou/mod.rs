@@ -37,7 +37,7 @@ pub mod memory;
 mod picker;
 mod tactics;
 
-use super::table::{Bound, Entry};
+use super::table::{Bound, Entry, NO_EVALUATION};
 use super::{
     INFINITE, MATE, MATE_LIMIT, MAX_EVALUATION, MAX_PLY, REPETITION_WIN, Searcher, Style,
     score_from_table, score_to_table,
@@ -191,6 +191,7 @@ struct Known {
     depth: i32,
     bound: Bound,
     main_line: bool,
+    evaluation: i32,
 }
 
 impl Known {
@@ -200,6 +201,7 @@ impl Known {
         depth: -DEPTH_OFFSET,
         bound: Bound::Unknown,
         main_line: false,
+        evaluation: NO_EVALUATION,
     };
 
     fn has_score(&self) -> bool {
@@ -324,7 +326,8 @@ impl<'a> Imitation<'a> {
     }
 
     /// Play a move, and note what the next positions want to know about it.
-    fn play(&mut self, mv: Move, ply: usize) {
+    /// `gives_check` is `None` if we have not looked yet.
+    fn play(&mut self, mv: Move, gives_check: Option<bool>, ply: usize) {
         self.base.count_node();
         let position = &self.base.position;
         let us = position.side_to_move();
@@ -337,7 +340,9 @@ impl<'a> Imitation<'a> {
         frame.follow = follow_table(frame.in_check, captured.is_some(), place);
         frame.follow_correction = place;
         self.frames[here + 1].shape = self.frames[here].shape.after(position, mv);
-        self.base.play(mv);
+        self.base.evaluator.play(&self.base.position, mv);
+        self.base.position.play_knowing(mv, gives_check);
+        self.base.table.prepare(self.base.position.key());
         let visit = Visit::new(&self.base.position, &self.visits, false);
         self.visits.push(visit);
     }
@@ -370,15 +375,27 @@ impl<'a> Imitation<'a> {
         // Two positions with the same key are very unlikely, but playing an
         // impossible move would crash.
         let mv = if is_legal(&self.base.position, entry.mv) { entry.mv } else { Move::NONE };
-        let (bound, main_line) = (entry.bound, entry.main_line);
-        Some(Known { mv, score, depth: entry.depth - DEPTH_OFFSET, bound, main_line })
+        let Entry { bound, main_line, evaluation, .. } = entry;
+        let depth = entry.depth - DEPTH_OFFSET;
+        Some(Known { mv, score, depth, bound, main_line, evaluation })
     }
 
-    fn store(&self, mv: Move, score: i32, depth: i32, bound: Bound, main_line: bool, ply: usize) {
-        let score = score_to_table(score, ply);
-        let depth = depth + DEPTH_OFFSET;
-        let entry = Entry { mv, score, depth, bound, main_line };
+    /// Put what we know into the table. Its score is seen from this position.
+    fn store(&self, known: Known, ply: usize) {
+        let entry = Entry {
+            mv: known.mv,
+            score: if known.has_score() { score_to_table(known.score, ply) } else { 0 },
+            depth: known.depth + DEPTH_OFFSET,
+            bound: known.bound,
+            main_line: known.main_line,
+            evaluation: known.evaluation,
+        };
         self.base.table.improve(self.base.position.key(), entry);
+    }
+
+    /// What the network says about this position. Usually the table knows it.
+    fn evaluate(&mut self, known: &Known) -> i32 {
+        if known.evaluation != NO_EVALUATION { known.evaluation } else { self.base.evaluate() }
     }
 
     /// The end of the game by repetition, if it applies.
@@ -513,19 +530,21 @@ impl<'a> Imitation<'a> {
         // 2. What does the network say, corrected by what we have learned?
         let correction = self.correction(here);
         let mut improving = false;
+        let mut raw = known.evaluation; // stays unknown when in check
         // What we expect here: the evaluation, or something better from the table.
         let mut expected;
         if in_check {
             self.frames[here].evaluation = self.frames[here - 2].evaluation;
         } else {
             if complete {
-                let raw = self.base.evaluate();
+                raw = self.evaluate(&known);
                 let corrected = (raw + correction / 131_072).clamp(-MAX_EVALUATION, MAX_EVALUATION);
                 self.frames[here].evaluation = corrected;
                 expected = corrected;
                 if !hit {
-                    let nothing = (Move::NONE, 0, VISITED_ONLY, Bound::Unknown);
-                    self.store(nothing.0, nothing.1, nothing.2, nothing.3, main_line, ply);
+                    let visited =
+                        Known { depth: VISITED_ONLY, main_line, evaluation: raw, ..Known::NOTHING };
+                    self.store(visited, ply);
                 } else if known.proves(corrected + 1, known.score > corrected) {
                     expected = known.score;
                 }
@@ -626,7 +645,7 @@ impl<'a> Imitation<'a> {
                 if mv == excluded {
                     continue;
                 }
-                self.play(mv, ply);
+                self.play(mv, None, ply);
                 let mut score = -self.quiescence(false, -goal, -goal + 1, ply + 1);
                 if score >= goal && depth > 4 {
                     score = -self.node(Node::Test, -goal, -goal + 1, depth - 4, ply + 1, !cut);
@@ -636,7 +655,9 @@ impl<'a> Imitation<'a> {
                     return 0;
                 }
                 if score >= goal {
-                    self.store(mv, score, depth - 3, Bound::Lower, main_line, ply);
+                    let (depth, bound) = (depth - 3, Bound::Lower);
+                    let winning = Known { mv, score, depth, bound, main_line, evaluation: raw };
+                    self.store(winning, ply);
                     if !is_decisive(score) {
                         return score - (goal - beta);
                     }
@@ -776,7 +797,7 @@ impl<'a> Imitation<'a> {
             }
 
             // 8c. How much is the move shortened?
-            self.play(mv, ply);
+            self.play(mv, Some(gives_check), ply);
             new_depth += deeper;
             if self.frames[here].main_line {
                 less -= 2819
@@ -907,7 +928,9 @@ impl<'a> Imitation<'a> {
                 Bound::Upper
             };
             let depth = if count > 0 { depth } else { (depth + 6).min(MAX_PLY as i32 - 1) };
-            self.store(best_move, best, depth, bound, self.frames[here].main_line, ply);
+            let main_line = self.frames[here].main_line;
+            let (mv, score, evaluation) = (best_move, best, raw);
+            self.store(Known { mv, score, depth, bound, main_line, evaluation }, ply);
         }
         let best_is_capture =
             best_move != Move::NONE && self.base.position.piece_on(best_move.to()).is_some();
@@ -1098,8 +1121,9 @@ impl<'a> Imitation<'a> {
 
         let mut best = -INFINITE;
         let mut base = -INFINITE;
+        let mut raw = NO_EVALUATION;
         if !in_check {
-            let raw = self.base.evaluate();
+            raw = self.evaluate(&known);
             let correction = self.correction(here);
             let evaluation = (raw + correction / 131_072).clamp(-MAX_EVALUATION, MAX_EVALUATION);
             self.frames[here].evaluation = evaluation;
@@ -1113,7 +1137,9 @@ impl<'a> Imitation<'a> {
                     best = (best + beta) / 2;
                 }
                 if !hit {
-                    self.store(Move::NONE, best, VISITED_ONLY, Bound::Lower, false, ply);
+                    let (score, depth, bound) = (best, VISITED_ONLY, Bound::Lower);
+                    let enough = Known { score, depth, bound, evaluation: raw, ..Known::NOTHING };
+                    self.store(enough, ply);
                 }
                 return best;
             }
@@ -1157,7 +1183,7 @@ impl<'a> Imitation<'a> {
             if main {
                 self.base.lines[ply + 1].clear();
             }
-            self.play(mv, ply);
+            self.play(mv, Some(gives_check), ply);
             let score = -self.quiescence(main, -beta, -alpha, ply + 1);
             self.undo();
             if self.base.stopped {
@@ -1184,7 +1210,15 @@ impl<'a> Imitation<'a> {
             best = (best + beta) / 2;
         }
         let bound = if best >= beta { Bound::Lower } else { Bound::Upper };
-        self.store(best_move, best, QUIESCENCE_DEPTH, bound, hit && known.main_line, ply);
+        let result = Known {
+            mv: best_move,
+            score: best,
+            depth: QUIESCENCE_DEPTH,
+            bound,
+            main_line: hit && known.main_line,
+            evaluation: raw,
+        };
+        self.store(result, ply);
         best
     }
 }

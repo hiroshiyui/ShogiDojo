@@ -172,6 +172,29 @@ impl Position {
         found & ours
     }
 
+    /// All pieces of both sides that attack a square. Cheaper than asking for
+    /// each side separately with [`attackers_to`](Position::attackers_to).
+    pub fn all_attackers_to(&self, square: Square, occupied: Bitboard) -> Bitboard {
+        let of = |kind: Kind| self.by_kind[kind as usize];
+        let golds = of(Kind::Gold)
+            | of(Kind::ProPawn)
+            | of(Kind::ProLance)
+            | of(Kind::ProKnight)
+            | of(Kind::ProSilver);
+        let mut found = self.sliders_to(square, occupied)
+            | step_attacks(Kind::King, Color::Black, square)
+                & (of(Kind::King) | of(Kind::Horse) | of(Kind::Dragon));
+        for color in Color::ALL {
+            let step = |kind: Kind| step_attacks(kind, color.other(), square);
+            found |= self.pieces(color)
+                & (step(Kind::Pawn) & of(Kind::Pawn)
+                    | step(Kind::Knight) & of(Kind::Knight)
+                    | step(Kind::Silver) & of(Kind::Silver)
+                    | step(Kind::Gold) & golds);
+        }
+        found
+    }
+
     /// The rooks, bishops and lances of both sides (also promoted) that attack a
     /// square from a distance.
     pub fn sliders_to(&self, square: Square, occupied: Bitboard) -> Bitboard {
@@ -229,6 +252,12 @@ impl Position {
 
     /// Play a move. It must be legal (see [`crate::legal_moves`]).
     pub fn play(&mut self, mv: Move) {
+        self.play_knowing(mv, None);
+    }
+
+    /// Like [`play`](Position::play), but faster if it is known already whether
+    /// the move gives check.
+    pub fn play_knowing(&mut self, mv: Move, gives_check: Option<bool>) {
         let us = self.side;
         let to = mv.to();
         let mut key = self.key() ^ zobrist::WHITE_TO_MOVE;
@@ -266,7 +295,9 @@ impl Position {
         key ^= zobrist::board(us, placed.kind, to);
         self.side = us.other();
 
-        let checkers = self.attackers_to(self.king(self.side), us, self.occupied());
+        let find = || self.attackers_to(self.king(self.side), us, self.occupied());
+        let checkers = if gives_check == Some(false) { Bitboard::EMPTY } else { find() };
+        debug_assert!(gives_check.is_none_or(|known| known != find().is_empty()));
         let mut check_run = self.state().check_run;
         check_run[us as usize] = if checkers.is_empty() { 0 } else { check_run[us as usize] + 1 };
         self.states.push(State { key, checkers, check_run, played: mv, captured });

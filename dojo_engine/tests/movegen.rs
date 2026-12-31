@@ -52,7 +52,9 @@ fn captures_and_quiet_moves_are_all_moves() {
         if position.in_check() {
             continue;
         }
-        let (captures, quiets) = (legal_captures(&position), legal_quiets(&position));
+        let pinned = position.pinned(position.side_to_move(), position.occupied());
+        let (captures, quiets) =
+            (legal_captures(&position, pinned), legal_quiets(&position, pinned));
         assert!(captures.iter().all(|mv| position.piece_on(mv.to()).is_some()));
         assert!(quiets.iter().all(|mv| position.piece_on(mv.to()).is_none()));
         let text = |moves: &[Move]| moves.iter().map(|mv| mv.to_string()).collect::<Vec<_>>();
@@ -61,6 +63,30 @@ fn captures_and_quiet_moves_are_all_moves() {
         parts.sort();
         all.sort();
         assert_eq!(parts, all, "{line}");
+    }
+}
+
+/// The faster ways to ask must give the same answers as the simple ones.
+#[test]
+fn fast_answers_equal_the_simple_ones() {
+    for line in include_str!("legal_moves.txt").lines().step_by(10) {
+        let mut position: Position = line.split('|').next().unwrap().parse().unwrap();
+        let occupied = position.occupied();
+        for square in Square::all() {
+            let simple = position.attackers_to(square, Color::Black, occupied)
+                | position.attackers_to(square, Color::White, occupied);
+            assert_eq!(position.all_attackers_to(square, occupied), simple, "{line} {square:?}");
+        }
+        for &mv in legal_moves(&position).iter() {
+            position.play(mv);
+            let (key, checkers) = (position.key(), position.checkers());
+            position.undo();
+            for known in [None, Some(!checkers.is_empty())] {
+                position.play_knowing(mv, known);
+                assert_eq!((position.key(), position.checkers()), (key, checkers), "{line} {mv}");
+                position.undo();
+            }
+        }
     }
 }
 

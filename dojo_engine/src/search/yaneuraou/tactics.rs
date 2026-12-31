@@ -40,6 +40,12 @@ impl Tactics {
         Tactics { check_squares, enemy_king: king, shields }
     }
 
+    /// Our pieces that may only move along the line to our king.
+    pub fn pinned(&self, position: &Position) -> Bitboard {
+        let us = position.side_to_move();
+        self.shields[us as usize] & position.pieces(us)
+    }
+
     /// Would a piece of ours give check from this square by itself?
     pub fn attacks_king(&self, kind: Kind, square: Square) -> bool {
         self.check_squares[kind as usize].contains(square)
@@ -83,8 +89,7 @@ impl Tactics {
             occupied ^= Bitboard::of(from);
         }
         let mut side = position.side_to_move();
-        let mut attackers = position.attackers_to(to, side, occupied)
-            | position.attackers_to(to, side.other(), occupied);
+        let mut attackers = position.all_attackers_to(to, occupied);
         // Who is ahead if the exchange ends now: 1 for the side that began it.
         let mut result = 1;
         loop {

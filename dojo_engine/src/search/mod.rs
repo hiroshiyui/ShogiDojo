@@ -51,7 +51,7 @@ use crate::types::Move;
 use ordering::{History, Picker, exchange_gains, is_noisy};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
-use table::{Bound, Entry, Table};
+use table::{Bound, Entry, NO_EVALUATION, Table};
 use time::Budget;
 
 /// The deepest line that can be searched.
@@ -552,7 +552,8 @@ impl<'a> Searcher<'a> {
             Bound::Upper
         };
         let score = score_to_table(best, ply);
-        self.table.put(self.position.key(), Entry { mv, score, depth, bound, main_line: false });
+        let entry = Entry { mv, score, depth, bound, main_line: false, evaluation: NO_EVALUATION };
+        self.table.put(self.position.key(), entry);
     }
 
     /// Is this position so good for the side to move that we can stop here? If
@@ -853,7 +854,14 @@ mod tests {
     #[test]
     fn singular_goals() {
         let mv = Position::start().parse_move("7g7f").unwrap();
-        let entry = Entry { mv, score: 100, depth: 7, bound: Bound::Lower, main_line: false };
+        let entry = Entry {
+            mv,
+            score: 100,
+            depth: 7,
+            bound: Bound::Lower,
+            main_line: false,
+            evaluation: 0,
+        };
         assert_eq!(singular_goal(entry, 10, 1), Some(60));
         assert_eq!(singular_goal(entry, 11, 1), None); // not searched deeply enough
         assert_eq!(singular_goal(Entry { bound: Bound::Upper, ..entry }, 10, 1), None);

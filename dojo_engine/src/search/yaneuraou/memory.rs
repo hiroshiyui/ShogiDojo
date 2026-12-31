@@ -184,6 +184,17 @@ impl Memory {
         self.follow[table * PLACES + place] as i32
     }
 
+    /// All values of `follow` for one table, by place. Reading many of them
+    /// this way is faster.
+    pub fn follow_values(&self, table: usize) -> &[i16] {
+        &self.follow[table * PLACES..][..PLACES]
+    }
+
+    /// The same for `pawns`.
+    pub fn pawn_values(&self, shape: &Shape) -> &[i16] {
+        &self.pawns[pawn_index(shape, 0)..][..PLACES]
+    }
+
     pub fn pawns(&self, shape: &Shape, place: usize) -> i32 {
         self.pawns[pawn_index(shape, place)] as i32
     }

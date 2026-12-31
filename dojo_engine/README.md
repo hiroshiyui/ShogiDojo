@@ -80,8 +80,22 @@ First results (2026-12-31, `nnue_kp256.bin`, one core of a PC):
 
 The last row compares equal numbers of *positions*: the imitation is
 then close to the original, but probably a little weaker. The real YaneuraOu also
-searches about twice as many per second, so with equal *time* the gap must be
-larger; we have not measured that yet.
+searches more positions per second, so with equal *time* the gap must be larger;
+we have not measured that yet.
+
+Speed with one thread on the same eight positions (PC, 2026-12-31, middle of
+five runs, which differed by about 10% up and down):
+
+| Program | Positions per second |
+|---|---|
+| `yaneuraou`, first version | 0.87 million |
+| `yaneuraou`, faster version | 0.99 million |
+| the real YaneuraOu | 1.36 million |
+
+The faster version finds exactly the same moves and scores. The table of known
+positions now also keeps the network's score, and is asked for the next position
+before it is needed; pinned pieces, checks and attackers are worked out less
+often.
 
 To let the profiles play each other, start the same program twice:
 
@@ -97,7 +111,7 @@ answer.
 
 The profile `yaneuraou` needs about 90 MB of memory more for each thread. On the
 two fast cores of a Nokia G50 it searches 630,000 positions per second (`dojo`:
-846,000) and looked 25 and 26 moves ahead in 14.5 seconds in two test positions
+846,000) with the first version, and looked 25 and 26 moves ahead in 14.5 seconds in two test positions
 (2026-12-31).
 
 ### The techniques of our own profile
