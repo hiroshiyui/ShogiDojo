@@ -80,8 +80,8 @@ use the score in the `Report`: it is for the side to move, and about 100 is a pa
 | `time` | `Budget::fixed(...)` | A fixed time per move. `Budget::from_clock` divides the time of a game clock. |
 | `nodes` | none | Limits the number of positions instead of the time. The strength then does not depend on the device. |
 
-For weaker levels, lower `nodes` or `time`. We have not measured which value gives
-which strength.
+For weaker levels, lower `nodes`. The section
+[Levels of different strength](#levels-of-different-strength) has measured values.
 
 For opponents that vary their play or make human-like mistakes, use
 `search_loosely` instead of `search`:
@@ -106,6 +106,45 @@ Pass `limits.temperature()` to use it; for the other profiles this is 0. Plain
 
 Write `..Limits::default()` at the end of your `Limits { ... }`, as in section 2.
 Then your app still compiles when `Limits` gets a new field.
+
+### Levels of different strength
+
+The app [SeiShinGakuen_ShougiBu](https://github.com/hiroshiyui/SeiShinGakuen_ShougiBu)
+has eight opponents that use this engine with the profile `yaneuraou`. Lv 1–7 use
+`search_loosely` with these values (measured on 2027-01-01):
+
+| Level | `nodes` | Temperature | Wins against the level below (120 games) |
+|---|---|---|---|
+| 1 | 650 | 1.2 | – |
+| 2 | 1,900 | 1.0 | 80% |
+| 3 | 8,000 | 0.8 | 87% |
+| 4 | 21,000 | 0.6 | 82% |
+| 5 | 32,000 | 0.4 | 85% |
+| 6 | 68,000 | 0.2 | 84% |
+| 7 | 170,000 | 0.1 | 82% |
+
+- **Lv 7 is about as strong as ぴよ将棋 Lv36** (六段, R2330): it won 6 of 12 games,
+  with 122,000 to 262,000 `nodes`. ぴよ将棋 ran on a Nokia G50, our engine on a PC. With
+  so few games, the value that is exactly even could be anywhere from 100,000 to
+  280,000.
+- Each percentage is uncertain by about 7 points.
+- These values were measured with the engine at commit `bd462e2`. Since then,
+  `search_loosely` takes a second look at a move before it plays something worse than
+  the best, so the same values may now give stronger opponents.
+- The table shows the usual values. For 25–40% of their moves, Lv 1–6 play less
+  loosely, and Lv 1–3 then also search more positions. With the values of the table
+  alone, they would be a little weaker.
+
+What we learned:
+
+- **Use both dials: fewer `nodes` and a higher temperature.** Fewer `nodes` alone make
+  an opponent weaker, but it still plays nearly the same game every time.
+- **Limit the `nodes`, not the time.** Then a level is as strong on a fast phone as on
+  a slow one.
+- **Set the levels by games between neighbours**, from the strongest down. Measure
+  again after changing the temperature, the profile or the version of the engine.
+- **Use `search_loosely` instead of your own random choice.** Our first version
+  treated all winning moves as equal, so the opponents often missed a mate in one.
 
 ### Memory
 
@@ -175,7 +214,7 @@ seconds on this phone, the engine won 10–0 against ぴよ将棋 Lv40. For that
 engine ran on a PC, limited to this number of positions; see
 [Search_Techniques.md](Search_Techniques.md#the-same-opponent-with-the-profile-yaneuraou).
 
-**Not tested yet:** the engine inside an app, the battery consumption, other phones, and the strength with less time per move.
+**Not tested yet:** the battery consumption and other phones.
 
 ## 7. License
 
